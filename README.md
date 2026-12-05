@@ -58,8 +58,10 @@ Set `STABLE_AUDIO_BACKEND` in `.env`:
 ## Structure
 
 ```
-app.py                    # routes: pages + POST /api/generate
+app.py                    # routes: pages + POST /api/generate + POST /api/analyse
 services/stable_audio.py  # Stable Audio wrapper (api + local backends)
+services/improv/          # player analysis: recording -> style -> who to jam with (docs/player-analysis.md)
+tests/                    # pytest tests/test_analysis.py
 templates/                # base.html + start/session/complete
 static/style.css
 ```
@@ -67,3 +69,5 @@ static/style.css
 ## API
 
 `POST /api/generate` with JSON `{"prompt": "...", "duration": 10, "backend": "local"}` (`backend` is optional and overrides `.env`) → `{"url": "/static/audio/<file>.wav"}`
+
+`POST /api/analyse` (multipart: `audio` file + start-page settings `root`, `mode`, `tempo`, `artists`, `genres`, `instrument`, plus an optional `hero`) → the player's style, three matches to jam with (mirror, stretch, foil) and the path of jams to their hero. Needs `pip install -r requirements-analysis.txt` and `bash scripts/setup_analysis_data.sh`; see [docs/player-analysis.md](docs/player-analysis.md).
