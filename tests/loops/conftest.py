@@ -47,7 +47,7 @@ class FakeBackend:
     @staticmethod
     def _key(prompt):
         m = _KEY_IN_PROMPT.search(prompt)
-        return Key.parse(f"{m.group(1)} {m.group(2)}")
+        return Key.parse(f"{m.group(1)} {m.group(2)}" if m else "C major")  # no prompt (live transitions)
 
     def _phrase(self, prompt, seconds):
         if self.off_key_takes > 0:

@@ -4,8 +4,8 @@ The approach: A and B are both finished loops; we generate a transition that smo
 1. B is made on its own (generate._render, one section), so it is fully the new style and is saved like any loop
    (a live transition can start from it next).
 2. The transition is generated between them by Stable Audio inpainting: the model gets [the end of A][the gap,
-   `bars` long][the start of B] (CONTEXT_BARS either side) and regenerates only the gap, from a prompt asking for
-   a transition from A's style into B's (transition_prompt). The gap holds A's last bars, not silence: silence
+   `bars` long][the start of B] (CONTEXT_BARS either side) and regenerates only the gap, from the audio alone:
+   no prompt, and cfg 1 (no pull towards a text description). The gap holds A's last bars, not silence: silence
    leaks into the context and the model starts the transition with a pause.
 3. The clip the page plays: [A exactly as heard][transition][one pass of B exactly as its mix.wav]. The page can
    switch to it at the same position, and loop B after it.
@@ -29,6 +29,7 @@ _LOOP_ID = re.compile(r"^[0-9a-f]{12}$")
 _STYLE_FIELDS = ("artists", "genres", "key", "tempo", "instrument")
 _PARAM_FIELDS = _STYLE_FIELDS + ("prompt", "mode", "bars", "variations", "seed")
 MAX_TRANSITION_BARS = 4
+TRANSITION_CFG = 1.0  # no prompt: the transition comes from A and B's audio
 
 
 class UnknownLoop(LookupError):
@@ -101,18 +102,6 @@ def mix_scale(backing: np.ndarray, mix: np.ndarray, calls: List[Region], sr: int
     return float((b * m).sum() / denom) if denom > 0 else 1.0
 
 
-def _style_name(spec) -> str:
-    return ", ".join([*spec.style.artists, *spec.style.genres]) or "the current groove"
-
-
-def transition_prompt(a, b) -> str:
-    """The transition's prompt: a smooth shift from A's style into B's, ending in B's tempo and key (the prompt
-    guide: prompts work best when plausible given the surrounding context)."""
-    return (f"TrackType: Music, a smooth transition from {_style_name(a)} into {_style_name(b)}, the groove "
-            f"gradually shifting from one style into the other, instrumental, no lead melody, "
-            f"{b.grid.bpm:g} BPM, {b.grid.key}")
-
-
 @dataclass
 class LiveTransition:
     from_id: str
@@ -177,7 +166,7 @@ def live_transition(data: dict, out_dir: Optional[Path] = None) -> LiveTransitio
     gap = gen._samples(bars * bar, sr)  # at the old tempo
     region = Region(old_seconds, old_seconds + gap / sr, (total_bars + 1, total_bars + bars))
 
-    # 2. Inpaint the gap in [end of A][gap][start of B], asking for a transition from A into B.
+    # 2. Inpaint the gap in [end of A][gap][start of B], from the audio alone.
     t = time.perf_counter()
     context = gen._samples(gen.CONTEXT_BARS * bar, sr)
     before = old_backing[:, np.arange(n1 - context, n1) % n1]  # wraps round if the old track is short
@@ -185,9 +174,9 @@ def live_transition(data: dict, out_dir: Optional[Path] = None) -> LiveTransitio
     # The gap is regenerated whatever it holds; A's last bars, as silence there makes the model start with a pause.
     filler = old_backing[:, np.arange(n1 - gap, n1) % n1]
     window = np.concatenate([before, filler, after], axis=1)
-    prompt = transition_prompt(old_spec, new_spec)
+    prompt = ""
     out = backend.inpaint(window, [(context / sr, (context + gap) / sr)], prompt,
-                          new_spec.seed + 3, gen.TRANSITION_CFG)
+                          new_spec.seed + 3, TRANSITION_CFG)
     timings["transition"] = time.perf_counter() - t
 
     # 3. The clip, in the mixes' level: the transition's level ramps from the old mix's to the new one's.
