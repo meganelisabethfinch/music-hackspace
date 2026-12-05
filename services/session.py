@@ -2,7 +2,7 @@
 import itertools
 import threading
 from functools import lru_cache
-from typing import Dict, Optional
+from typing import Dict, Optional, Sequence
 
 import numpy as np
 
@@ -37,10 +37,15 @@ def waveform_peaks(path: str, start: float = 0.0, end: Optional[float] = None, p
             "peaks": np.round(peaks, 3).tolist()}
 
 
-def metric_descriptions(with_backing: bool) -> list:
-    """Name, label and display range of each metric a session will report."""
-    engine = MetricsEngine(48000, backing=BackingTrack([], 1.0) if with_backing else None)
-    return [{"name": m.name, "label": m.label, "range": list(m.range)} for m in engine.metrics]
+def metric_descriptions(names: Optional[Sequence[str]] = None, with_backing: bool = True,
+                        instrument: str = "other") -> list:
+    """Name, label and display range of each metric a session will report (all available, or `names`)."""
+    placeholder = BackingTrack([], 1.0, beats=np.zeros(0), key=(0, "major")) if with_backing else None
+    instrument = instrument if instrument in INSTRUMENT_RANGES else "other"
+    engine = MetricsEngine(48000, instrument, backing=placeholder, metrics=names)
+    return [{"name": m.name, "label": m.label, "range": list(m.range),
+             "expertRange": list(m.expert_range) if m.expert_range else None,
+             "expertSource": m.expert_source} for m in engine.metrics]
 
 
 def prepare_backing(path: str) -> None:
@@ -57,15 +62,18 @@ class MetricsSession:
 
     SEEK_TOLERANCE = 0.5  # seconds
 
-    def __init__(self, sample_rate: int, instrument: str, backing: Optional[BackingTrack]):
+    def __init__(self, sample_rate: int, instrument: str, backing: Optional[BackingTrack],
+                 metrics: Optional[Sequence[str]] = None):
         self.sample_rate = sample_rate
+        self.metrics = metrics
         self.instrument = instrument if instrument in INSTRUMENT_RANGES else "other"
         self.backing = backing
         self.lock = threading.Lock()
         self._restart(0.0)
 
     def _restart(self, time: float) -> None:
-        self.engine = MetricsEngine(self.sample_rate, self.instrument, backing=self.backing, start_time=time)
+        self.engine = MetricsEngine(self.sample_rate, self.instrument, backing=self.backing, start_time=time,
+                                    metrics=self.metrics)
         self.position = time
 
     def push(self, samples: np.ndarray, end_time: float) -> Dict[str, Optional[float]]:
@@ -83,9 +91,11 @@ _ids = itertools.count(1)
 MAX_SESSIONS = 20
 
 
-def create_session(sample_rate: int, instrument: str, backing_path: Optional[str]) -> str:
+def create_session(sample_rate: int, instrument: str, backing_path: Optional[str],
+                   metrics: Optional[Sequence[str]] = None) -> str:
     session_id = str(next(_ids))
-    _sessions[session_id] = MetricsSession(sample_rate, instrument, backing_for(backing_path) if backing_path else None)
+    backing = backing_for(backing_path) if backing_path else None
+    _sessions[session_id] = MetricsSession(sample_rate, instrument, backing, metrics)
     while len(_sessions) > MAX_SESSIONS:
         _sessions.pop(next(iter(_sessions)))
     return session_id

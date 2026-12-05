@@ -1,4 +1,6 @@
+import json
 import os
+import tempfile
 
 from dotenv import load_dotenv
 
@@ -19,6 +21,15 @@ app = Flask(__name__)
 # Backing tracks: generated ones are saved here by services/stable_audio.py; any other audio file dropped in
 # here can be played with /session?file=<name>.
 AUDIO_DIR = stable_audio.OUTPUT_DIR
+
+# Metric dials for /session (not shown on the page for now): metric name (services/metrics) -> how it is
+# presented to a novice. "ends" label the two ends of the dial in words; "range" overrides the display range.
+SESSION_METRICS = {
+    "chord_fit": {"label": "Notes fit the chords", "ends": ["clashing", "fitting"]},
+    "timing_spread": {"label": "Timing wobble", "ends": ["tight", "loose"]},
+    "note_density": {"label": "Notes per second", "ends": ["sparse", "busy"]},
+    "swing": {"label": "Swing feel", "ends": ["straight", "heavy swing"], "range": [1.0, 3.0]},
+}
 
 
 def audio_path(filename: str) -> str:
@@ -58,10 +69,9 @@ def session_page():
     - ?prompt=...&duration=... without a mode: the page asks /api/generate for one full-length track.
     """
     args = request.args
+    instrument = args.get("instrument", "other").lower()
     config = {
-        "instrument": args.get("instrument", "other").lower(),
-        "workletUrl": url_for("static", filename="session/capture-worklet.js"),
-        "metrics": sessions.metric_descriptions(with_backing=True),
+        "instrument": instrument,
         "track": track_info(args["file"]) if args.get("file") else None,
         "generate": None,
         "loop": None,
@@ -105,10 +115,12 @@ def waveform(filename):
 
 @app.post("/api/metrics/sessions")
 def create_metrics_session():
-    """Start a metrics session. JSON: sample_rate, instrument, backing (a file in audio/, optional)."""
+    """Start a metrics session. JSON: sample_rate, instrument, backing (a file in audio/, optional),
+    metrics (names, optional: default all)."""
     data = request.get_json(silent=True) or {}
     backing = audio_path(data["backing"]) if data.get("backing") else None
-    session_id = sessions.create_session(int(data.get("sample_rate", 48000)), data.get("instrument", "other"), backing)
+    session_id = sessions.create_session(int(data.get("sample_rate", 48000)), data.get("instrument", "other"),
+                                         backing, data.get("metrics"))
     return jsonify(id=session_id)
 
 
@@ -125,7 +137,8 @@ def push_metrics_audio(session_id):
 def generate():
     """Generate audio from a text prompt via Stable Audio, saved in audio/.
 
-    JSON: prompt, duration (seconds, capped to what the backend can make), backend (optional).
+    JSON: prompt, duration (seconds, capped to what the backend can make), backend (optional), take
+    (optional: one id per press of START; repeating a take reuses its track instead of generating again).
     Returns the file name and the URLs the session page plays and draws it from.
     """
     data = request.get_json(silent=True) or {}
@@ -138,6 +151,7 @@ def generate():
             prompt,
             duration=data.get("duration", 10),
             backend=data.get("backend"),  # optional override: "api" or "local"
+            take=str(data.get("take", "")),
         )
     except stable_audio.StableAudioError as e:
         return jsonify(error=str(e)), 502
@@ -165,6 +179,75 @@ def create_loop():
                 waveformUrl=url_for("waveform", filename=rel(loop.mix_path)))
     app.logger.info("loop %s: %s", loop.id, body)
     return jsonify(body)
+
+
+def _list_field(name):
+    """A list from a form field: repeated fields, a JSON list, or a comma-separated string."""
+    values = request.form.getlist(name)
+    if len(values) == 1:
+        v = values[0].strip()
+        if v.startswith("["):
+            return [str(x) for x in json.loads(v)]
+        values = v.split(",")
+    return [v.strip() for v in values if v.strip()]
+
+
+def _float_field(name, default=None):
+    v = request.form.get(name)
+    return float(v) if v not in (None, "") else default
+
+
+def _deps_missing(e):
+    return jsonify(error=f"analysis dependencies missing ({e}); pip install -r requirements-analysis.txt"), 503
+
+
+@app.post("/api/analyse")
+def analyse():
+    """Analyse a player's recording and recommend who to jam with (see docs/player-analysis.md)."""
+    upload = request.files.get("audio")
+    if upload is None or not upload.filename:
+        return jsonify(error="an 'audio' file is required (wav or mp3)"), 400
+
+    try:
+        from services import improv
+        from services.improv.matching import DataMissing
+    except ImportError as e:
+        return _deps_missing(e)
+
+    # The start page sends key=D minor (and mode=play|call for the session); root + mode also work
+    root, mode = request.form.get("root", "C"), request.form.get("mode", "major")
+    if request.form.get("key"):
+        try:
+            root, mode = improv.parse_key(request.form["key"])
+        except ValueError as e:
+            return jsonify(error=str(e)), 422
+
+    suffix = Path(upload.filename).suffix.lower() or ".wav"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        upload.save(tmp)
+    try:
+        result = improv.analyse_take(
+            tmp.name,
+            root=root,
+            mode=mode,
+            tempo=_float_field("tempo", 100),
+            artists=_list_field("artists"),
+            genres=_list_field("genres"),
+            instrument=request.form.get("instrument"),
+            grid_start=_float_field("grid_start"),
+            latency=_float_field("latency", 0.0),
+            debug=request.form.get("debug") in ("1", "true"),
+            hero=request.form.get("hero") or None,
+        )
+    except ValueError as e:  # includes improv.AnalysisError: bad settings, too few notes
+        return jsonify(error=str(e)), 422
+    except DataMissing as e:
+        return jsonify(error=str(e)), 503
+    except ImportError as e:
+        return _deps_missing(e)
+    finally:
+        os.unlink(tmp.name)
+    return jsonify(result)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ Choose the backend with STABLE_AUDIO_BACKEND=api|local (or per call).
 """
 import hashlib
 import os
+import re
 import sys
 import threading
 from pathlib import Path
@@ -45,25 +46,37 @@ def max_duration(backend: Optional[str] = None) -> float:
     return MAX_SECONDS.get(key, 120)
 
 
-def generate(prompt: str, duration: float = 10, backend: Optional[str] = None) -> str:
+_inflight_guard = threading.Lock()
+_inflight = {}  # filename -> lock held while that file is being generated
+
+
+def generate(prompt: str, duration: float = 10, backend: Optional[str] = None, take: str = "") -> str:
     """Generate audio for `prompt`, save it under audio/, and return the filename.
 
-    The filename is derived from the request, so asking again for the same prompt and length (e.g. reloading
-    /session) reuses the saved file instead of generating, and paying, again.
+    The filename is derived from the request, including `take` (an id for one press of START). Asking again
+    with the same take (e.g. reloading /session) reuses the saved file, or waits for it if it is still being
+    generated, instead of generating, and paying, again. A new take generates a new track.
     """
     backend = resolve_backend(backend)
     duration = min(float(duration), max_duration(backend))
     model = "api" if backend == "api" else os.getenv("STABLE_AUDIO_LOCAL_MODEL", "small-music")
-    key = hashlib.sha1(f"{model}|{duration:g}|{prompt}".encode()).hexdigest()[:16]
+    take = re.sub(r"[^A-Za-z0-9_-]", "", take)[:64]
+    key = hashlib.sha1(f"{model}|{duration:g}|{prompt}|{take}".encode()).hexdigest()[:16]
     filename = f"gen-{key}.wav"  # wav from both backends: the session page reads it with soundfile
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
-    if (OUTPUT_DIR / filename).is_file():
-        return filename
-    if backend == "api":
-        _generate_api(prompt, duration, filename)
-    else:
-        _generate_local(prompt, duration, filename)
+    with _inflight_guard:
+        lock = _inflight.setdefault(filename, threading.Lock())
+    with lock:
+        if not (OUTPUT_DIR / filename).is_file():
+            partial = f"{filename[:-4]}.part.wav"  # renamed once complete, so a half-written file is never served
+            if backend == "api":
+                _generate_api(prompt, duration, partial)
+            else:
+                _generate_local(prompt, duration, partial)
+            os.replace(OUTPUT_DIR / partial, OUTPUT_DIR / filename)
+    with _inflight_guard:
+        _inflight.pop(filename, None)
     return filename
 
 
@@ -105,7 +118,7 @@ def _get_local_model():
         except ImportError:
             raise StableAudioError(
                 "stable_audio_3 not importable: set STABLE_AUDIO_PATH and "
-                "`pip install -r requirements.txt` (see README)"
+                "`python -m pip install -r requirements.txt` (see README)"
             )
         _local_model = StableAudioModel.from_pretrained(
             os.getenv("STABLE_AUDIO_LOCAL_MODEL", "small-music"),
