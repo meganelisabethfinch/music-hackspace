@@ -41,8 +41,12 @@ console.log("artists.json requested after opening:", requests.some(r => r.includ
 const q = page.getByRole("searchbox", { name: "Search artists" });
 await q.fill("billy");
 await page.waitForTimeout(300);
-console.log("'billy' results:", await page.locator("main ul li").count(), "includes Billy Joel:", await page.getByRole("button", { name: "Billy Joel", exact: true }).count());
+console.log("'billy' first 6:", (await page.locator("main ul li").allTextContents()).slice(0, 6), "Billy Joel visible:", await page.getByRole("button", { name: "Billy Joel", exact: true }).count());
 await shot("iii-search-billy");
+await q.fill("the b");
+await page.waitForTimeout(300);
+console.log("'the b' first 6:", (await page.locator("main ul li").allTextContents()).slice(0, 6));
+await shot("iii-search-the-b");
 await q.fill("billy joel");
 await page.waitForTimeout(300);
 console.log("'billy joel' results:", await page.locator("main ul li").allTextContents());
@@ -81,7 +85,7 @@ await page.waitForTimeout(600);
 await page.evaluate(() => document.querySelector("#genre-h").scrollIntoView({ block: "start" }));
 await page.waitForTimeout(300);
 const gi = await imgs();
-console.log("genre pads shown:", await page.locator("#genre-h ~ div button").count(), "(including Fewer); images all loaded:", gi.every(i => i.ok), `(${gi.length})`);
+console.log("genre pads shown:", await page.locator("#genre-h ~ div button").count(), "(Fewer is now a separate button); images all loaded:", gi.every(i => i.ok), `(${gi.length})`);
 await shot("v-genres-all");
 console.log("problems", JSON.stringify(problems));
 

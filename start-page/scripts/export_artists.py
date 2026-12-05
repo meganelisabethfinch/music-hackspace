@@ -1,6 +1,9 @@
 """Export every WASABI artist with cleaned style tags for the /start page search.
 
-Usage: python export_artists.py <artist_tag_prompts.parquet> <curated artist_tags.json> <out.json>
+Usage: python export_artists.py <artist_tag_prompts.parquet> <curated artist_tags.json> <out.json> [artist_embeddings.parquet]
+
+Output keys are ordered curated first, then by WASABI popularity_z (from the embeddings parquet,
+if given) descending, so the search can rank matches by position.
 
 Curated artists keep their hand-cleaned tags. Everyone else gets an automatic clean:
 non-musical tags (vocalist/gender, opinion/mood, nationality, "seen live") are dropped,
@@ -11,6 +14,7 @@ import html
 import json
 import re
 import sys
+from urllib.parse import unquote
 
 import pandas as pd
 
@@ -46,12 +50,12 @@ def keep(t: str, artist: str) -> bool:
     return len(t) <= 30
 
 
-def main(parquet, curated_path, out_path):
+def main(parquet, curated_path, out_path, embeddings=None):
     df = pd.read_parquet(parquet)
     curated = json.load(open(curated_path, encoding="utf-8"))
     out = {}
     for name, raw in zip(df["name"], df["prompt_by_facet"].fillna(df["prompt"]).fillna("")):
-        name = html.unescape(str(name)).strip()
+        name = unquote(html.unescape(str(name))).strip()  # some names carry %22 for quotes
         if not name:
             continue
         tags = []
@@ -62,10 +66,18 @@ def main(parquet, curated_path, out_path):
         if tags and len(tags) > len(out.get(name, [])):  # duplicate names: keep the richest
             out[name] = tags
     out.update(curated)
+    pop = {}
+    if embeddings:
+        e = pd.read_parquet(embeddings, columns=["name", "popularity_z"])
+        for n, z in zip(e["name"], e["popularity_z"]):
+            n = unquote(html.unescape(str(n))).strip()
+            pop[n] = max(pop.get(n, -99.0), float(z))
+    order = sorted(out, key=lambda n: (n not in curated, -pop.get(n, -99.0), n.lower()))
+    out = {n: out[n] for n in order}
     with open(out_path, "w", encoding="utf-8") as f:
         json.dump(out, f, ensure_ascii=False, separators=(",", ":"))
     print(f"{len(out)} artists ({len(curated)} curated) -> {out_path}")
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:4])
+    main(*sys.argv[1:5])

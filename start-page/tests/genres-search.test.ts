@@ -22,6 +22,11 @@ describe("genre auto-pick over the full artist list", () => {
     console.log(`genre mismatches: ${mismatches.length} of ${names.length}`, mismatches.slice(0, 10));
     expect(mismatches.length).toBe(0);
   });
+  it("keeps file order: curated 31 first, and no integer-like keys (JSON.parse would reorder those)", () => {
+    expect(names.slice(0, 31).sort()).toEqual(Object.keys(ARTISTS).sort());
+    expect(names.filter(n => /^(0|[1-9]\d*)$/.test(n))).toEqual([]);
+    expect(names.some(n => n.includes("%22"))).toBe(false);   // URL-encoded quotes were fixed in the data
+  });
   it("curated tags inside artists_full.json equal the bundled curated tags", () => {
     for (const a of Object.keys(ARTISTS)) expect(full[a], a).toEqual(ARTISTS[a]);
   });
@@ -76,22 +81,25 @@ describe("artist search", () => {
     expect(searchArtists(idx, "BEYONCE", [])).toEqual(r);
     expect(normalize("  Beyoncé ")).toBe("beyonce");
   });
-  it("ranks prefix matches before substring matches, each alphabetical", () => {
-    const r = searchArtists(idx, "billy", []);
-    expect(r.length).toBe(SEARCH_LIMIT);
-    const norm = (n: string) => normalize(n);
-    const firstSub = r.findIndex(n => !norm(n).startsWith("billy"));
-    const prefix = firstSub < 0 ? r : r.slice(0, firstSub);
-    expect(prefix.every(n => norm(n).startsWith("billy"))).toBe(true);
-    expect(prefix).toEqual([...prefix].sort((a, b) => (norm(a) < norm(b) ? -1 : norm(a) > norm(b) ? 1 : 0)));
-    // NOTE: "billy" has 53 prefix matches and Billy Joel is 32nd alphabetically, so the 30 cap hides him until "billy j".
-    expect(r).not.toContain("Billy Joel");
-    expect(searchArtists(idx, "billy j", [])).toContain("Billy Joel");
-    // a small query where both groups occur: prefix group strictly precedes substring group
+  it("ranks prefix matches before substring matches, each group in file (popularity) order", () => {
+    const pos = new Map(names.map((n, i) => [n, i]));
+    for (const q of ["billy", "joel", "the b", "bob", "ma"]) {
+      const r = searchArtists(idx, q, []);
+      const kinds = r.map(n => (normalize(n).startsWith(normalize(q)) ? 0 : 1));
+      expect(kinds, q).toEqual([...kinds].sort());                                   // all prefix matches before substring ones
+      for (const kind of [0, 1]) {
+        const group = r.filter((_, i) => kinds[i] === kind).map(n => pos.get(n)!);
+        expect(group, `${q} group ${kind}`).toEqual([...group].sort((x, y) => x - y)); // popularity order, not alphabetical
+      }
+    }
     const m = searchArtists(idx, "joel", []);
-    const kinds = m.map(n => (norm(n).startsWith("joel") ? 0 : 1));
-    expect(kinds).toEqual([...kinds].sort());
-    expect(new Set(kinds).size).toBe(2);
+    expect(new Set(m.map(n => (normalize(n).startsWith("joel") ? 0 : 1))).size).toBe(2); // both groups really occur here
+  });
+  it("puts well-known artists near the top", () => {
+    expect(searchArtists(idx, "billy", []).slice(0, 5)).toContain("Billy Joel");
+    expect(searchArtists(idx, "the b", []).slice(0, 5)).toContain("The Beatles");
+    expect(searchArtists(idx, "bob", []).slice(0, 10)).toContain("Bob Dylan");
+    console.log("billy:", searchArtists(idx, "billy", []).slice(0, 5), "| the b:", searchArtists(idx, "the b", []).slice(0, 5), "| bob:", searchArtists(idx, "bob", []).slice(0, 10));
   });
   it("caps at 30 results", () => {
     expect(searchArtists(idx, "the", []).length).toBe(30);

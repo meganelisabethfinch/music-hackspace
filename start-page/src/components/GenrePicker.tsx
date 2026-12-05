@@ -10,8 +10,13 @@ export function GenrePicker({ state, onToggle, onMore }: { state: JamState; onTo
         {shownGenres(state).map(g => (
           <Pad key={g} size="sm" label={g} armed={state.genres.includes(g)} onClick={() => onToggle(g)} photo={genrePhoto(g)} eager={FEATURED_GENRES.includes(g)} />
         ))}
-        <MorePad size="sm" label={state.genresExpanded ? "Fewer" : "+ More"} expanded={state.genresExpanded} onClick={onMore} />
+        {!state.genresExpanded && <MorePad size="sm" label="+ More" expanded={false} onClick={onMore} />}
       </div>
+      {state.genresExpanded && (
+        <button type="button" aria-expanded="true" onClick={onMore} className="mt-3 h-9 rounded-control border border-line bg-panel-2 px-3.5 text-sm font-medium text-ink hover:border-line-strong">
+          Fewer
+        </button>
+      )}
       <p className="mt-2.5 min-h-5 text-sm text-muted" aria-live="polite">{genreAutoText(state)}</p>
     </Section>
   );

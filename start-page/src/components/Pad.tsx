@@ -22,7 +22,7 @@ function PhotoBackdrop({ src, armed, eager }: { src: string; armed: boolean; eag
       />
       <span
         aria-hidden
-        className={`pointer-events-none absolute inset-0 bg-bg transition-opacity duration-150 ${armed ? "opacity-0" : "opacity-45 group-hover:opacity-30"}`}
+        className={`pointer-events-none absolute inset-0 bg-bg transition-opacity duration-150 ${armed ? "opacity-0" : "opacity-25 group-hover:opacity-10"}`}
       />
       <span
         aria-hidden

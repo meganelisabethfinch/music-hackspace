@@ -212,14 +212,14 @@ export interface SearchIndex { names: string[]; norm: string[] }
 export const SEARCH_LIMIT = 30;
 export const MIN_QUERY = 2;
 
-// Built once per data set: names sorted alphabetically (accent-insensitive) with their normalised form alongside,
-// so a keystroke is one pass of startsWith/includes and never re-normalises the names.
+// Built once per data set. The names keep the order they were given in: artists_full.json is ordered curated first,
+// then by popularity, and that position is the ranking. Normalised forms sit alongside so a keystroke is one pass of
+// indexOf and never re-normalises the names.
 export function buildSearchIndex(names: string[]): SearchIndex {
-  const pairs = names.map(n => [n, strip(n)] as const).sort((x, y) => (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
-  return { names: pairs.map(p => p[0]), norm: pairs.map(p => p[1]) };
+  return { names: [...names], norm: names.map(strip) };
 }
 
-// Prefix matches first, then substring matches, each alphabetical; shown artists excluded; capped.
+// Prefix matches first, then substring matches; each group in index order (popularity); shown artists excluded; capped.
 export function searchArtists(idx: SearchIndex, query: string, exclude: readonly string[], limit = SEARCH_LIMIT): string[] {
   const q = normalize(query);
   if (q.length < MIN_QUERY) return [];
