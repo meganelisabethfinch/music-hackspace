@@ -117,7 +117,8 @@ class Timeline {
 class Dial {
   static RADIUS = 50;
 
-  constructor(parent, { label, range }) {
+  constructor(parent, { label, range, ends }) {
+    const [loText, hiText] = ends ?? range;
     this.range = range;
     this.length = Math.PI * Dial.RADIUS;
     const arc = `M 10 60 A ${Dial.RADIUS} ${Dial.RADIUS} 0 0 1 110 60`;
@@ -130,13 +131,21 @@ class Dial {
         <path class="dial-fill" d="${arc}" fill="none" stroke-width="10"
               stroke-dasharray="${this.length}" stroke-dashoffset="${this.length}"/>
         <text class="dial-value" x="60" y="56" text-anchor="middle">–</text>
-        <text class="dial-range" x="10" y="73" text-anchor="middle">${range[0]}</text>
-        <text class="dial-range" x="110" y="73" text-anchor="middle">${range[1]}</text>
+        <text class="dial-range" x="4" y="73" text-anchor="start"></text>
+        <text class="dial-range" x="116" y="73" text-anchor="end"></text>
       </svg>`;
     el.querySelector(".dial-label").textContent = label;
+    const [loEl, hiEl] = el.querySelectorAll(".dial-range");
+    loEl.textContent = loText;
+    hiEl.textContent = hiText;
     this.fill = el.querySelector(".dial-fill");
     this.text = el.querySelector(".dial-value");
     parent.appendChild(el);
+  }
+
+  fraction(value) {
+    const [lo, hi] = this.range;
+    return Math.min(1, Math.max(0, (value - lo) / (hi - lo)));
   }
 
   set(value) {
@@ -145,9 +154,7 @@ class Dial {
       this.text.textContent = "–";
       return;
     }
-    const [lo, hi] = this.range;
-    const frac = Math.min(1, Math.max(0, (value - lo) / (hi - lo)));
-    this.fill.setAttribute("stroke-dashoffset", this.length * (1 - frac));
+    this.fill.setAttribute("stroke-dashoffset", this.length * (1 - this.fraction(value)));
     this.text.textContent = value.toFixed(2);
   }
 }
@@ -165,13 +172,13 @@ class MetricsStream {
     this.inFlight = false;
   }
 
-  async connect(audioContext, sourceNode, { getPosition, isActive, backing, instrument }) {
+  async connect(audioContext, sourceNode, { getPosition, isActive, backing, instrument, metrics }) {
     this.getPosition = getPosition;
     this.isActive = isActive;
     const response = await fetch("/api/metrics/sessions", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sample_rate: audioContext.sampleRate, backing, instrument }),
+      body: JSON.stringify({ sample_rate: audioContext.sampleRate, backing, instrument, metrics }),
     });
     const { id } = await response.json();
     this.url = `/api/metrics/sessions/${id}/audio`;
@@ -284,6 +291,7 @@ function startAudioGraph() {
     isActive: () => !audio.paused,
     backing: track.file,
     instrument: config.instrument,
+    metrics: config.metrics.map(m => m.name),
   });
 }
 

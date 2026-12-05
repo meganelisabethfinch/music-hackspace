@@ -21,6 +21,15 @@ app = Flask(__name__)
 # here can be played with /session?file=<name>.
 AUDIO_DIR = stable_audio.OUTPUT_DIR
 
+# Dials on /session: metric name (services/metrics) -> how it is presented to a novice. "ends" label the
+# two ends of the dial in words; "range" overrides the metric's display range.
+SESSION_METRICS = {
+    "chord_fit": {"label": "Notes fit the chords", "ends": ["clashing", "fitting"]},
+    "timing_spread": {"label": "Timing wobble", "ends": ["tight", "loose"]},
+    "note_density": {"label": "Notes per second", "ends": ["sparse", "busy"]},
+    "swing": {"label": "Swing feel", "ends": ["straight", "heavy swing"], "range": [1.0, 3.0]},
+}
+
 
 def audio_path(filename: str) -> str:
     path = safe_join(str(AUDIO_DIR), filename)
@@ -58,10 +67,12 @@ def session_page():
     - ?prompt=...&duration=...: what START sends; the page asks /api/generate for it once it has loaded.
     """
     args = request.args
+    instrument = args.get("instrument", "other").lower()
     config = {
-        "instrument": args.get("instrument", "other").lower(),
+        "instrument": instrument,
         "workletUrl": url_for("static", filename="session/capture-worklet.js"),
-        "metrics": sessions.metric_descriptions(with_backing=True),
+        "metrics": [{**m, **SESSION_METRICS[m["name"]]}
+                    for m in sessions.metric_descriptions(list(SESSION_METRICS), instrument=instrument)],
         "track": track_info(args["file"]) if args.get("file") else None,
         "generate": None,
     }
@@ -96,10 +107,12 @@ def waveform(filename):
 
 @app.post("/api/metrics/sessions")
 def create_metrics_session():
-    """Start a metrics session. JSON: sample_rate, instrument, backing (a file in audio/, optional)."""
+    """Start a metrics session. JSON: sample_rate, instrument, backing (a file in audio/, optional),
+    metrics (names, optional: default all)."""
     data = request.get_json(silent=True) or {}
     backing = audio_path(data["backing"]) if data.get("backing") else None
-    session_id = sessions.create_session(int(data.get("sample_rate", 48000)), data.get("instrument", "other"), backing)
+    session_id = sessions.create_session(int(data.get("sample_rate", 48000)), data.get("instrument", "other"),
+                                         backing, data.get("metrics"))
     return jsonify(id=session_id)
 
 

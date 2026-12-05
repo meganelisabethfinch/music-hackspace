@@ -2,6 +2,7 @@
 import math
 from collections import deque
 from dataclasses import dataclass
+from typing import List, Optional
 
 import numpy as np
 
@@ -21,11 +22,20 @@ INSTRUMENT_RANGES = {
 
 
 @dataclass
+class Note:
+    time: float  # onset time, seconds
+    midi: int    # pitch, rounded to the nearest semitone
+
+
+@dataclass
 class Frame:
-    time: float          # seconds, centre of the frame
-    rms_db: float        # loudness in dBFS
-    chroma: np.ndarray   # (12,) energy per pitch class, C..B
-    onset: bool = False  # a note onset was detected at this frame
+    time: float                         # seconds, centre of the frame
+    rms_db: float                       # loudness in dBFS
+    chroma: np.ndarray                  # (12,) energy per pitch class, C..B
+    onset: bool = False                 # a note onset was detected at this frame
+    onset_time: Optional[float] = None  # time of that onset, seconds
+    onset_db: Optional[float] = None    # loudness (dBFS) of the onset's attack
+    note: Optional[Note] = None         # a note whose pitch was completed at this frame
 
 
 class FrameBuffer:
@@ -109,3 +119,68 @@ class OnsetDetector:
             self.last_onset = candidate_time
             return True
         return False
+
+
+class PitchTracker:
+    """YIN fundamental-frequency estimation (de Cheveigné & Kawahara 2002) on the newest samples of a frame:
+    difference function, cumulative-mean normalisation, absolute threshold, parabolic interpolation."""
+
+    def __init__(self, sample_rate: int, fmin: float, fmax: float, threshold: float = 0.15):
+        self.sample_rate = sample_rate
+        self.threshold = threshold
+        self.tau_min = max(2, int(sample_rate / fmax))
+        self.tau_max = int(sample_rate / max(fmin, 40.0))
+        self.size = 2 * self.tau_max  # analysed samples: window of tau_max, plus tau_max of lag
+        self.fft_size = 1 << (2 * self.size - 1).bit_length()
+        self.lags = np.arange(self.tau_max + 1)
+
+    def __call__(self, samples: np.ndarray) -> Optional[float]:
+        """Returns f0 in Hz, or None if unvoiced."""
+        x = samples[-self.size:].astype(np.float64)
+        w = self.tau_max
+        r = np.fft.irfft(np.conj(np.fft.rfft(x[:w], self.fft_size)) * np.fft.rfft(x, self.fft_size),
+                         self.fft_size)[: w + 1]
+        energy = np.concatenate([[0.0], np.cumsum(x ** 2)])
+        d = energy[w] + energy[self.lags + w] - energy[self.lags] - 2 * r
+        cumulative = np.cumsum(d[1:])
+        cmnd = np.ones(w + 1)
+        cmnd[1:] = d[1:] * self.lags[1:] / np.where(cumulative > 0, cumulative, 1.0)
+
+        below = np.nonzero(cmnd[self.tau_min:] < self.threshold)[0]
+        if not len(below):
+            return None
+        tau = below[0] + self.tau_min
+        while tau < w and cmnd[tau + 1] < cmnd[tau]:
+            tau += 1
+        shift = 0.0
+        if tau < w:
+            a, b, c = cmnd[tau - 1], cmnd[tau], cmnd[tau + 1]
+            if a - 2 * b + c:
+                shift = 0.5 * (a - c) / (a - 2 * b + c)
+        return self.sample_rate / (tau + shift)
+
+
+class NoteTracker:
+    """Gives each onset a pitch: the median MIDI pitch of the voiced frames from `settle` to
+    `settle + length` seconds after it. Returns the note once that span (or the next onset) has passed."""
+
+    def __init__(self, settle: float = 0.03, length: float = 0.12):
+        self.settle = settle
+        self.length = length
+        self.start: Optional[float] = None
+        self.pitches: List[float] = []
+
+    def __call__(self, time: float, onset_time: Optional[float], f0: Optional[float]) -> Optional[Note]:
+        note = None
+        if self.start is not None and (onset_time is not None or time > self.start + self.settle + self.length):
+            note = self._finish()
+        if onset_time is not None:
+            self.start, self.pitches = onset_time, []
+        if self.start is not None and f0 and time >= self.start + self.settle:
+            self.pitches.append(69 + 12 * math.log2(f0 / 440.0))
+        return note
+
+    def _finish(self) -> Optional[Note]:
+        start, pitches = self.start, self.pitches
+        self.start, self.pitches = None, []
+        return Note(start, int(round(float(np.median(pitches))))) if pitches else None

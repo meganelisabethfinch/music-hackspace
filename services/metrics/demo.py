@@ -11,7 +11,7 @@ so the metrics are computed on a rolling basis exactly as they would be for live
 --backing, the file itself is analysed (fine for a solo-plus-band mix, but the band then also counts as
 "the player"). With --live --backing, the backing track is played while the microphone is recorded.
 
-The window shows one dial per metric with its live value.
+The window shows one dial per metric with its live value (all metrics the inputs allow, or --metrics).
 """
 import argparse
 import queue
@@ -86,11 +86,15 @@ class Dials:
         self.metrics = engine.metrics
         self.title = title
         n = len(self.metrics)
-        self.fig, axes = plt.subplots(1, n, figsize=(3.2 * n, 3.2))
+        cols = min(n, 6)
+        rows = -(-n // cols)
+        self.fig, axes = plt.subplots(rows, cols, figsize=(2.8 * cols, 2.6 * rows), squeeze=False)
+        for ax in axes.flat[n:]:
+            ax.axis("off")
         self.fig.suptitle(title)
         self.fills, self.readouts = [], []
         arc = np.linspace(np.pi, 0, 100)
-        for i, (ax, m) in enumerate(zip(np.atleast_1d(axes), self.metrics)):
+        for i, (ax, m) in enumerate(zip(axes.flat, self.metrics)):
             ax.plot(np.cos(arc), np.sin(arc), color="0.85", lw=12, solid_capstyle="butt")
             lo, hi = m.range
             for frac in (0, 0.5, 1):
@@ -98,8 +102,8 @@ class Dials:
                 ax.text(1.25 * np.cos(a), 1.25 * np.sin(a), f"{lo + frac * (hi - lo):g}",
                         ha="center", va="center", fontsize=8, color="0.4")
             self.fills.append(ax.plot([], [], color=f"C{i}", lw=12, solid_capstyle="butt")[0])
-            self.readouts.append(ax.text(0, 0.1, "—", ha="center", fontsize=16, fontweight="bold"))
-            ax.set_title(m.label, fontsize=11)
+            self.readouts.append(ax.text(0, 0.1, "—", ha="center", fontsize=13, fontweight="bold"))
+            ax.set_title(m.label, fontsize=9)
             ax.set(xlim=(-1.4, 1.4), ylim=(-0.2, 1.4), aspect="equal")
             ax.axis("off")
         self.fig.tight_layout()
@@ -114,7 +118,7 @@ class Dials:
             lo, hi = m.range
             arc = np.linspace(np.pi, np.pi * (1 - np.clip((value - lo) / (hi - lo), 0, 1)), 100)
             fill.set_data(np.cos(arc), np.sin(arc))
-            readout.set_text(f"{value:.2f}")
+            readout.set_text(f"{value:.2f}" if abs(value) < 100 else f"{value:.0f}")
         self.fig.suptitle(f"{self.title}   (t = {self.engine.time:.1f}s)")
         self.fig.canvas.draw_idle()
 
@@ -132,13 +136,15 @@ def main() -> None:
     parser.add_argument("--instrument", default="other", choices=sorted(INSTRUMENT_RANGES))
     parser.add_argument("--window", type=float, default=4.0, help="rolling window in seconds")
     parser.add_argument("--fps", type=float, default=20.0, help="plot refresh rate")
+    parser.add_argument("--metrics", nargs="+", help="metric names to show (default: all available)")
+    parser.add_argument("--bpm", type=float, help="backing-track tempo, if known (otherwise estimated)")
     args = parser.parse_args()
 
     backing_path = args.backing or args.file
     backing_audio, backing_sr, backing = None, None, None
     if backing_path:
         backing_audio, backing_sr = read_audio(backing_path)
-        backing = backing_analysis.analyse(backing_audio.mean(axis=1), backing_sr)
+        backing = backing_analysis.analyse(backing_audio.mean(axis=1), backing_sr, bpm=args.bpm)
 
     q: "queue.Queue" = queue.Queue()
     if args.file:
@@ -147,7 +153,7 @@ def main() -> None:
     else:
         stream, sr = mic_source(q, backing_audio, backing_sr)
 
-    engine = MetricsEngine(sr, args.instrument, args.window, backing=backing)
+    engine = MetricsEngine(sr, args.instrument, args.window, backing=backing, metrics=args.metrics)
     title = args.file.rsplit("/", 1)[-1] if args.file else "Microphone"
     dash = Dials(engine, title)
     plt.show(block=False)
