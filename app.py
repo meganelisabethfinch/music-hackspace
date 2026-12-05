@@ -1,4 +1,6 @@
+import json
 import os
+import tempfile
 
 from dotenv import load_dotenv
 
@@ -144,6 +146,75 @@ def generate():
         return jsonify(error=str(e)), 502
 
     return jsonify(url=url_for("media", filename=filename), **track_info(filename))
+
+
+def _list_field(name):
+    """A list from a form field: repeated fields, a JSON list, or a comma-separated string."""
+    values = request.form.getlist(name)
+    if len(values) == 1:
+        v = values[0].strip()
+        if v.startswith("["):
+            return [str(x) for x in json.loads(v)]
+        values = v.split(",")
+    return [v.strip() for v in values if v.strip()]
+
+
+def _float_field(name, default=None):
+    v = request.form.get(name)
+    return float(v) if v not in (None, "") else default
+
+
+def _deps_missing(e):
+    return jsonify(error=f"analysis dependencies missing ({e}); pip install -r requirements-analysis.txt"), 503
+
+
+@app.post("/api/analyse")
+def analyse():
+    """Analyse a player's recording and recommend who to jam with (see docs/player-analysis.md)."""
+    upload = request.files.get("audio")
+    if upload is None or not upload.filename:
+        return jsonify(error="an 'audio' file is required (wav or mp3)"), 400
+
+    try:
+        from services import improv
+        from services.improv.matching import DataMissing
+    except ImportError as e:
+        return _deps_missing(e)
+
+    # The start page sends key=D minor (and mode=play|call for the session); root + mode also work
+    root, mode = request.form.get("root", "C"), request.form.get("mode", "major")
+    if request.form.get("key"):
+        try:
+            root, mode = improv.parse_key(request.form["key"])
+        except ValueError as e:
+            return jsonify(error=str(e)), 422
+
+    suffix = Path(upload.filename).suffix.lower() or ".wav"
+    with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
+        upload.save(tmp)
+    try:
+        result = improv.analyse_take(
+            tmp.name,
+            root=root,
+            mode=mode,
+            tempo=_float_field("tempo", 100),
+            artists=_list_field("artists"),
+            genres=_list_field("genres"),
+            instrument=request.form.get("instrument"),
+            grid_start=_float_field("grid_start"),
+            latency=_float_field("latency", 0.0),
+            debug=request.form.get("debug") in ("1", "true"),
+            hero=request.form.get("hero") or None,
+        )
+    except ValueError as e:  # includes improv.AnalysisError: bad settings, too few notes
+        return jsonify(error=str(e)), 422
+    except DataMissing as e:
+        return jsonify(error=str(e)), 503
+    except ImportError as e:
+        return _deps_missing(e)
+    finally:
+        os.unlink(tmp.name)
+    return jsonify(result)
 
 
 if __name__ == "__main__":

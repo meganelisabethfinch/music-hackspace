@@ -97,8 +97,10 @@ The build also copies `start-page/public/static/start/` (pad photos, `artists.js
 ## Structure
 
 ```
-app.py                    # routes: pages + POST /api/generate
+app.py                    # routes: pages + POST /api/generate + POST /api/analyse
 services/stable_audio.py  # Stable Audio wrapper (api + local backends)
+services/improv/          # player analysis: recording -> style -> who to jam with (docs/player-analysis.md)
+tests/                    # pytest tests/test_analysis.py
 templates/                # base.html + start/session/complete
 static/style.css
 ```
@@ -108,6 +110,8 @@ static/style.css
 `POST /api/generate` with JSON `{"prompt": "...", "duration": 10, "backend": "local"}` (`backend` is optional and overrides `.env`) → `{"file": "gen-<hash>.wav", "url": "/media/gen-<hash>.wav", "audioUrl": ..., "waveformUrl": ...}`
 
 Tracks are saved in `audio/` (git-ignored). `duration` is capped to what the backend can make (api 190 s, `small-music` 120 s, `medium` 380 s). The filename comes from the prompt and length, so the same request again reuses the saved file instead of generating (and paying) again.
+
+`POST /api/analyse` (multipart: `audio` file + start-page settings `root`, `mode`, `tempo`, `artists`, `genres`, `instrument`, plus an optional `hero`) → the player's style, three matches to jam with (mirror, stretch, foil) and the path of jams to their hero. Needs `pip install -r requirements-analysis.txt` and `bash scripts/setup_analysis_data.sh`; see [docs/player-analysis.md](docs/player-analysis.md).
 
 ## Session page
 
