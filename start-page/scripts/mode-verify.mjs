@@ -25,7 +25,7 @@ const layout = p => p.evaluate(() => ({ moduleBottoms: [...document.querySelecto
 // (a) play along default
 let [page, status] = await fresh();
 console.log("GET /start", status);
-console.log("default mode pressed:", await page.getByRole("button", { name: "Play along" }).getAttribute("aria-pressed"), "| call extras present:", await page.getByLabel("Call played by").count());
+console.log("default mode pressed:", await page.getByRole("button", { name: "Play along" }).getAttribute("aria-pressed"), "| trading control present:", await page.getByRole("group", { name: "Trading" }).count());
 console.log("play layout", JSON.stringify(await layout(page)));
 await page.screenshot({ path: `${out}/a-mode-play-default.png` });
 
@@ -40,12 +40,12 @@ console.log("PLAY params:", JSON.stringify(Object.fromEntries(new URL(page.url()
 await page.getByRole("button", { name: "Call and response" }).click();
 await page.getByRole("button", { name: "Guitar", exact: true }).click();
 await page.getByRole("button", { name: "Oasis", exact: true }).click();
-await page.getByRole("button", { name: "Trading 1s" }).click();
-await page.locator("#tempo").fill("120");
+await page.getByRole("button", { name: "Trading 2s" }).click();
 console.log("explainer:", await page.getByText(/each way/).textContent());
-console.log("trading pressed:", await page.getByRole("button", { name: "Trading 1s" }).getAttribute("aria-pressed"), "| default check next page");
-await page.getByLabel("Call played by").selectOption("Saxophone");
+console.log("trading pressed:", await page.getByRole("button", { name: "Trading 2s" }).getAttribute("aria-pressed"));
 await page.waitForTimeout(500);
+const rowY = await page.evaluate(() => { const g = document.querySelector("[role=group][aria-label=Trading]").getBoundingClientRect(); const m = document.querySelector("[role=group][aria-label='Session mode']").getBoundingClientRect(); return { modeTop: Math.round(m.top), tradingTop: Math.round(g.top) }; });
+console.log("same row (tops equal):", JSON.stringify(rowY));
 console.log("call layout", JSON.stringify(await layout(page)));
 console.log("sheet rows:", JSON.stringify(await page.evaluate(() => [...document.querySelectorAll("aside dt")].map(dt => `${dt.textContent}: ${dt.nextElementSibling.textContent}`))));
 await page.screenshot({ path: `${out}/b-mode-call.png` });
@@ -58,11 +58,5 @@ await page.waitForTimeout(800);
 console.log("/session response title/body start:", JSON.stringify((await page.title())), JSON.stringify((await page.locator("body").innerText()).slice(0, 80)));
 await page.screenshot({ path: `${out}/c-mode-call-session-url.png` });
 
-// follow/override in the UI: call instrument follows the player until chosen
-[page] = await fresh();
-await page.getByRole("button", { name: "Call and response" }).click();
-console.log("no instrument yet, call select shows:", await page.locator("#call-instrument option:checked").textContent());
-await page.getByRole("button", { name: "Piano", exact: true }).click();
-console.log("after Piano:", await page.locator("#call-instrument option:checked").textContent(), "| sheet Call:", await page.locator("aside dt:text-is('Call') + dd").textContent());
 console.log("problems", JSON.stringify(problems));
 await browser.close();

@@ -126,8 +126,6 @@ export interface JamState {
   // "play": a band plays and you improvise. "call": the AI plays a phrase, then leaves you the same number of bars.
   sessionMode: SessionMode;
   bars: Bars;
-  // Who plays the call. null follows the player's instrument.
-  callInstrument: string | null;
   length: number;
   transitions: number;
   tempo: number;
@@ -135,7 +133,7 @@ export interface JamState {
 
 export const initialState: JamState = {
   instrument: null, artists: [], genres: [], autoGenres: {}, shownArtists: [...FEATURED], extraTags: {}, genresExpanded: false,
-  root: "C", mode: "major", sessionMode: "play", bars: DEFAULT_BARS, callInstrument: null, length: 5, transitions: 16, tempo: 100,
+  root: "C", mode: "major", sessionMode: "play", bars: DEFAULT_BARS, length: 5, transitions: 16, tempo: 100,
 };
 
 export function tagsFor(s: JamState, a: string): string[] {
@@ -226,10 +224,6 @@ export function sectionsNote(s: JamState): string {
     : "The same groove for the whole track.";
 }
 
-export function resolvedCallInstrument(s: JamState): string | null {
-  return s.callInstrument ?? s.instrument;
-}
-
 // One exchange is a call plus a reply: 2 * bars bars of 4 beats.
 export function exchanges(s: JamState): number {
   const barSecs = 4 * 60 / s.tempo;
@@ -293,7 +287,7 @@ export function curatedNotShown(s: JamState): string[] {
 
 // Query string handed to /session when START is pressed. Lists are comma-joined; transitions is bars (0 = none);
 // duration is seconds and length is minutes; instrument ids are the session page's (sax, not Saxophone).
-// mode is always sent; bars and call_instrument only in call mode. The prompt is the same in both modes.
+// mode is always sent; bars only in call mode (the call is always played by the player's own instrument). The prompt is the same in both modes.
 export function sessionParams(s: JamState): URLSearchParams {
   const params = new URLSearchParams({
     prompt: buildPrompt(s),
@@ -307,10 +301,7 @@ export function sessionParams(s: JamState): URLSearchParams {
     length: String(s.length),
     mode: s.sessionMode,
   });
-  if (s.sessionMode === "call") {
-    params.set("bars", String(s.bars));
-    params.set("call_instrument", INSTRUMENT_IDS[resolvedCallInstrument(s) ?? ""] ?? "");
-  }
+  if (s.sessionMode === "call") params.set("bars", String(s.bars));
   return params;
 }
 
@@ -324,7 +315,6 @@ export type Action =
   | { type: "mode"; value: Mode }
   | { type: "sessionMode"; value: SessionMode }
   | { type: "bars"; value: Bars }
-  | { type: "callInstrument"; name: string | null }
   | { type: "length"; value: number }
   | { type: "transitions"; value: number }
   | { type: "tempo"; value: number };
@@ -340,7 +330,6 @@ export function reducer(s: JamState, a: Action): JamState {
     case "mode": return { ...s, mode: a.value };
     case "sessionMode": return { ...s, sessionMode: a.value };
     case "bars": return { ...s, bars: a.value };
-    case "callInstrument": return { ...s, callInstrument: a.name };
     case "length": return { ...s, length: a.value };
     case "transitions": return { ...s, transitions: a.value };
     case "tempo": return { ...s, tempo: a.value };

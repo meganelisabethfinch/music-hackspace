@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { initialState, reducer, sessionParams, buildPrompt, INSTRUMENTS, INSTRUMENT_IDS, exchanges, exchangesNote, TRADING, DEFAULT_BARS, phraseSeconds, tradingNote, tradingSummary, resolvedCallInstrument, startStatus, type Action, type JamState } from "../src/lib/jam";
+import { initialState, reducer, sessionParams, buildPrompt, INSTRUMENTS, INSTRUMENT_IDS, exchanges, exchangesNote, TRADING, DEFAULT_BARS, phraseSeconds, tradingNote, tradingSummary, startStatus, type Action, type JamState } from "../src/lib/jam";
 
 const run = (...actions: Action[]): JamState => actions.reduce(reducer, initialState);
 // What the browser sees after navigating: the query string parsed back.
@@ -23,7 +23,7 @@ describe("sessionParams", () => {
       tempo: "120",
       transitions: "8",
       length: "3",
-      mode: "play",           // always sent; bars and call_instrument only in call mode
+      mode: "play",           // always sent; bars only in call mode
     });
   });
 
@@ -75,22 +75,22 @@ describe("session mode", () => {
     expect(sp.has("call_instrument")).toBe(false);
   });
 
-  it("call mode: mode=call, bars, and call_instrument defaulting to the player's instrument", () => {
+  it("call mode: mode=call and bars (Trading 2s default), instrument is the player's, no call_instrument", () => {
     const sp = sessionParams(run(...base, { type: "sessionMode", value: "call" }));
     expect(sp.get("mode")).toBe("call");
     expect(sp.get("bars")).toBe("2");   // Trading 2s is the default
-    expect(sp.get("call_instrument")).toBe("guitar");
     expect(sp.get("instrument")).toBe("guitar");
+    expect(sp.has("call_instrument")).toBe(false);
   });
 
-  it("call mode with Trading 1s (bars=1) and an explicit call instrument (Saxophone -> sax)", () => {
-    const sp = sessionParams(run(...base, { type: "sessionMode", value: "call" }, { type: "bars", value: 1 }, { type: "callInstrument", name: "Saxophone" }));
-    expect(Object.fromEntries(sp)).toMatchObject({ mode: "call", bars: "1", call_instrument: "sax", instrument: "guitar" });
+  it("call mode with Trading 1s sends bars=1", () => {
+    const sp = sessionParams(run(...base, { type: "sessionMode", value: "call" }, { type: "bars", value: 1 }));
+    expect(Object.fromEntries(sp)).toMatchObject({ mode: "call", bars: "1", instrument: "guitar" });
   });
 
   it("the prompt is identical in both modes", () => {
     const play = run(...base);
-    const call = run(...base, { type: "sessionMode", value: "call" }, { type: "bars", value: 2 }, { type: "callInstrument", name: "Trumpet" });
+    const call = run(...base, { type: "sessionMode", value: "call" }, { type: "bars", value: 1 });
     expect(buildPrompt(call)).toBe(buildPrompt(play));
     expect(sessionParams(call).get("prompt")).toBe(sessionParams(play).get("prompt"));
   });
@@ -98,32 +98,6 @@ describe("session mode", () => {
   it("START requirement is the same in call mode", () => {
     expect(startStatus(run({ type: "sessionMode", value: "call" }))).toEqual({ disabled: true, hint: "Choose what you play and an artist or a genre to start." });
     expect(startStatus(run(...base, { type: "sessionMode", value: "call" })).disabled).toBe(false);
-  });
-});
-
-describe("call instrument follows the player unless overridden", () => {
-  it("null follows the player and tracks changes", () => {
-    let s = run({ type: "sessionMode", value: "call" });
-    expect(s.callInstrument).toBeNull();
-    expect(resolvedCallInstrument(s)).toBeNull();                       // nothing chosen yet
-    s = reducer(s, { type: "instrument", name: "Piano" });
-    expect(resolvedCallInstrument(s)).toBe("Piano");
-    s = reducer(s, { type: "instrument", name: "Piano" });              // toggled off
-    expect(resolvedCallInstrument(s)).toBeNull();
-    s = reducer(s, { type: "instrument", name: "Bass" });
-    expect(resolvedCallInstrument(s)).toBe("Bass");
-  });
-  it("an explicit choice is kept when the player's instrument changes", () => {
-    let s = run({ type: "instrument", name: "Guitar" }, { type: "callInstrument", name: "Flute" });
-    expect(resolvedCallInstrument(s)).toBe("Flute");
-    s = reducer(s, { type: "instrument", name: "Drums" });
-    expect(resolvedCallInstrument(s)).toBe("Flute");
-    s = reducer(s, { type: "callInstrument", name: null });             // back to "Same as me"
-    expect(resolvedCallInstrument(s)).toBe("Drums");
-  });
-  it("an explicit call instrument is sent even before the player chose one", () => {
-    const s = run({ type: "sessionMode", value: "call" }, { type: "callInstrument", name: "Voice" });
-    expect(resolvedCallInstrument(s)).toBe("Voice");
   });
 });
 
