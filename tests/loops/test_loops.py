@@ -1,0 +1,360 @@
+import numpy as np
+import pytest
+import soundfile as sf
+
+from services.loops import generate
+from services.loops.generate import call_envelope, generate_loop, spec_from_params
+from services.loops.prompts import backing_prompt, call_prompt
+from services.loops.types import CallPattern, Grid, Key, LoopError, default_variations
+
+from .conftest import SR, FakeBackend
+
+BASE = {"instrument": "guitar", "artists": "Ed Sheeran", "genres": "Pop", "key": "E major", "tempo": 100}
+
+
+def call_params(bars, **kw):
+    return {**BASE, "mode": "call", "bars": bars, "seed": 7, **kw}
+
+
+# ---------- Regions, variations, loop length ----------
+
+@pytest.mark.parametrize("bars,variations,loop_bars", [(1, 4, 8), (2, 2, 8), (4, 2, 16)])
+def test_default_variations_and_loop_length(bars, variations, loop_bars):
+    spec = spec_from_params(call_params(bars))
+    assert default_variations(bars) == variations
+    assert spec.call.variations == variations
+    assert spec.loop_bars == loop_bars
+    assert spec.seconds == pytest.approx(loop_bars * 2.4)  # 100 BPM: 2.4 s per bar
+
+
+@pytest.mark.parametrize("bars", [1, 2, 4])
+def test_regions_alternate_and_tile_the_loop(bars):
+    grid = Grid(100, Key.parse("E major"))
+    call = CallPattern(bars, "guitar", default_variations(bars))
+    calls, gaps = call.calls(grid), call.gaps(grid)
+    assert [r.variation for r in calls] == list(range(call.variations))
+    spans = sorted([(r.start, r.end) for r in calls + gaps])
+    assert spans[0][0] == 0 and spans[-1][1] == pytest.approx(grid.seconds(call.cycle_bars))
+    for (_, end), (start, _) in zip(spans, spans[1:]):
+        assert start == pytest.approx(end)  # no holes, no overlaps
+    for c, g in zip(calls, gaps):
+        assert c.end - c.start == pytest.approx(bars * 2.4)
+        assert g.start == pytest.approx(c.end)  # each call is followed by its gap
+        assert g.bars == (c.bars[1] + 1, c.bars[1] + bars)
+
+
+def test_play_mode_is_eight_bars():
+    spec = spec_from_params({**BASE, "mode": "play"})
+    assert spec.call is None and spec.loop_bars == 8
+
+
+# ---------- Validation ----------
+
+@pytest.mark.parametrize("text,root,mode", [
+    ("E major", 4, "major"), ("F# minor", 6, "minor"), ("Bb major", 10, "major"), ("eb minor", 3, "minor"),
+    ("C# major", 1, "major"), ("Gb minor", 6, "minor"),
+])
+def test_key_parsing(text, root, mode):
+    k = Key.parse(text)
+    assert (k.root, k.mode) == (root, mode)
+
+
+@pytest.mark.parametrize("bad", [
+    {"key": "H major"}, {"key": "E"}, {"key": "E dorian"}, {"tempo": 30}, {"tempo": 300}, {"tempo": "fast"},
+    {"mode": "call", "bars": 3}, {"mode": "call", "instrument": ""}, {"mode": "jam"},
+    {"mode": "call", "bars": 4, "variations": 8, "tempo": 60},  # 64 bars at 60 BPM = 256 s
+])
+def test_bad_input_raises(bad):
+    with pytest.raises(LoopError):
+        spec_from_params({**BASE, **bad})
+
+
+# ---------- Prompts ----------
+
+def test_sections_clause_is_replaced():
+    prompt = ("TrackType: Music, Genre: Pop, a pop backing track for a soloist to improvise over, piano chords, "
+              "moving through distinct sections, changing every 16 bars, no lead melody, 100 BPM, E major")
+    style = backing_prompt(Grid(100, Key.parse("E major")), "guitar", prompt=prompt)
+    assert "distinct sections" not in style.prompt
+    assert "one steady groove throughout, no lead melody" in style.prompt
+
+
+def test_built_prompt_drops_player_instrument_tags():
+    style = backing_prompt(Grid(100, Key.parse("E major")), "guitar", ["Ed Sheeran"], ["Pop"])
+    text = style.prompt
+    assert text.startswith("TrackType: Music, Genre: Pop")
+    assert "one steady groove throughout" in text and "no lead melody" in text
+    assert "100 BPM" in text and "E major" in text
+    tags_part = text.split("improvise over, ")[1].split(", no electric guitar")[0]
+    assert "guitar" not in tags_part
+
+
+def test_call_prompts():
+    grid = Grid(100, Key.parse("E major"))
+    assert call_prompt(CallPattern(2, "guitar"), grid).startswith("solo electric guitar, short melodic lick phrase")
+    assert "short drum fill phrase" in call_prompt(CallPattern(2, "drums"), grid)
+
+
+# ---------- Generation with a fake backend ----------
+
+def test_local_call_loop_gates_gaps_to_zero(out_dir):
+    spec = spec_from_params(call_params(2))
+    fake = FakeBackend()
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+
+    kinds = [c[0] for c in fake.calls]
+    assert kinds == ["text_to_audio", "inpaint"]  # one backing pass, one inpaint pass for every call
+    assert len(fake.calls[1][1]) == spec.call.variations
+
+    call, sr = sf.read(loop.call_path, always_2d=True)
+    assert sr == SR
+    n = round(spec.seconds * SR)
+    for g in loop.gaps:
+        assert np.all(call[round(g.start * SR):round(g.end * SR)] == 0)
+    for c in loop.calls:
+        mid = call[round(c.start * SR) + 400:round(c.end * SR) - 400]
+        assert np.abs(mid).max() > 0.1
+    for path in (loop.backing_path, loop.call_path, loop.mix_path):
+        assert sf.info(path).frames == n  # every file is exactly the loop length
+    assert np.abs(sf.read(loop.mix_path)[0]).max() == pytest.approx(0.95, abs=1e-3)
+    # The player's bars are the backing exactly, even though the model re-played them (the fake adds noise there).
+    backing, _ = sf.read(loop.backing_path, always_2d=True)
+    heard, _ = sf.read(loop.mix_path, always_2d=True)
+    for g in loop.gaps:  # the mix is only peak-normalised, so each gap is the backing times one constant
+        h, b = heard[round(g.start * SR):round(g.end * SR)], backing[round(g.start * SR):round(g.end * SR)]
+        assert np.allclose(h, b * (h * b).sum() / (b * b).sum(), atol=2e-4)
+    assert fake.calls[1][0] == "inpaint" and loop.prompts["call"].endswith("E major")
+    assert "solo electric guitar playing a short melodic lead lick" in loop.prompts["call"]
+    assert set(loop.timings) >= {"load", "backing", "call", "checks", "save"}
+
+
+def test_play_mode_loop(out_dir):
+    spec = spec_from_params({**BASE, "mode": "play", "seed": 3})
+    loop = generate_loop(spec, choose=lambda pref, w: FakeBackend())
+    assert loop.call_path is None and loop.calls == []
+    assert sf.info(loop.mix_path).frames == round(spec.seconds * SR)
+
+
+def test_envelope_is_exactly_zero_outside_calls():
+    grid = Grid(120, Key.parse("C major"))
+    call = CallPattern(1, "guitar", 4)
+    env = call_envelope(round(grid.seconds(call.cycle_bars) * SR), SR, call.calls(grid))
+    for g in call.gaps(grid):
+        assert not env[round(g.start * SR):round(g.end * SR)].any()
+    c = call.calls(grid)[0]
+    assert env[round(c.start * SR)] == 0 and env[round((c.start + c.end) / 2 * SR)] == 1
+
+
+def test_api_path_places_one_phrase_per_variation(out_dir):
+    spec = spec_from_params(call_params(1))
+    api = FakeBackend(name="api", max_regions=1)
+    loop = generate_loop(spec, choose=lambda pref, w: api)
+
+    phrases = [c for c in api.calls[1:]]
+    assert [c[0] for c in phrases] == ["text_to_audio"] * 4  # no inpaint on the API
+    assert [c[1] for c in phrases] == [pytest.approx(2.4)] * 4
+    assert len({c[2] for c in phrases}) == 4  # different seeds -> different calls
+    assert loop.backend == "api" and loop.check.calls_in_key is True
+    call, _ = sf.read(loop.call_path, always_2d=True)
+    for c in loop.calls:
+        assert np.abs(call[round(c.start * SR) + 400:round(c.end * SR) - 400]).max() > 0.1
+
+
+def test_local_failure_redoes_whole_loop_on_api(out_dir, monkeypatch):
+    monkeypatch.setenv("STABILITY_API_KEY", "test")
+    spec = spec_from_params(call_params(2))
+    local, api = FakeBackend(fail_on="inpaint"), FakeBackend(name="api", max_regions=1)
+    loop = generate_loop(spec, "auto", choose=lambda pref, w: local, api_fallback=lambda: api)
+    assert loop.backend == "api"
+    assert api.calls[0][0] == "text_to_audio" and len(api.calls) == 1 + spec.call.variations  # backing redone too
+    assert any("redid the whole loop" in w for w in loop.warnings)
+
+
+def test_explicit_local_does_not_fall_back(out_dir, monkeypatch):
+    monkeypatch.setenv("STABILITY_API_KEY", "test")
+    spec = spec_from_params(call_params(2))
+    with pytest.raises(RuntimeError):
+        generate_loop(spec, "local", choose=lambda pref, w: FakeBackend(fail_on="inpaint"),
+                      api_fallback=lambda: pytest.fail("must not use the API"))
+
+
+def test_auto_uses_api_when_local_model_wont_load(monkeypatch):
+    from services.loops import backends
+
+    monkeypatch.setenv("STABILITY_API_KEY", "test")
+    monkeypatch.setattr(backends, "LocalBackend", lambda: (_ for _ in ()).throw(RuntimeError("no weights")))
+    warnings = []
+    assert backends.choose_backend("auto", warnings).name == "api"
+    assert "no weights" in warnings[0]
+
+
+# ---------- Route ----------
+
+@pytest.fixture
+def client(out_dir, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "AUDIO_DIR", out_dir)
+    monkeypatch.setattr(app_module.sessions, "prepare_backing", lambda path: None)
+    monkeypatch.setattr(generate, "choose_backend", lambda pref, w: FakeBackend())
+    return app_module.app.test_client()
+
+
+def test_route_returns_loop(client):
+    r = client.post("/api/loops", json=call_params(2))
+    assert r.status_code == 200, r.get_json()
+    body = r.get_json()
+    assert body["bars"] == 8 and body["trading_bars"] == 2 and body["seed"] == 7
+    assert body["key"] == "E major" and body["bpm"] == 100 and body["bar_seconds"] == pytest.approx(2.4)
+    assert body["mix_url"].startswith("/media/loops/") and body["mix_url"].endswith("/mix.wav")
+    assert body["call_url"].endswith("/call.wav")
+    # Fields the session player reads: it plays the mix, the chord metrics get the backing stem.
+    assert body["audioUrl"] == body["mix_url"] and body["file"].endswith("/backing.wav")
+    assert body["waveformUrl"].startswith("/api/waveform/loops/")
+    assert [r["variation"] for r in body["call_regions"]] == [0, 1]
+    assert body["call_regions"][0] == {"start": 0.0, "end": 4.8, "bars": [1, 2], "variation": 0}
+    assert body["gap_regions"][0] == {"start": 4.8, "end": 9.6, "bars": [3, 4]}
+    assert {"backing", "call"} <= set(body["prompts"])
+    assert {"bpm_found", "key_found", "key_ok", "tail_ok", "call_key_fits", "calls_in_key"} <= set(body["check"])
+
+
+def test_route_accepts_start_page_strings(client):
+    r = client.post("/api/loops", json={k: str(v) for k, v in call_params(4).items()})
+    assert r.status_code == 200 and r.get_json()["bars"] == 16
+
+
+@pytest.mark.parametrize("bad", [{"key": "Q minor"}, {"tempo": 20}, {"bars": 3}, {"tempo": 40, "bars": 4, "variations": 4},
+                                 {"backend": "cloud"}])
+def test_route_400(client, bad):
+    r = client.post("/api/loops", json={**call_params(2), **bad})
+    assert r.status_code == 400 and "error" in r.get_json()
+
+
+def test_route_502_on_generation_failure(out_dir, monkeypatch):
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "AUDIO_DIR", out_dir)
+    monkeypatch.delenv("STABILITY_API_KEY", raising=False)
+    monkeypatch.setattr(generate, "choose_backend", lambda pref, w: FakeBackend(fail_on="text_to_audio"))
+    r = app_module.app.test_client().post("/api/loops", json=call_params(2))
+    assert r.status_code == 502
+
+
+# ---------- /session ----------
+
+def _session_config(response):
+    import json
+    import re
+
+    return json.loads(re.search(r'id="session-config" type="application/json">(.*?)</script>',
+                                response.get_data(as_text=True), re.S).group(1))
+
+
+def test_session_from_start_asks_for_a_loop(client):
+    params = {k: str(v) for k, v in call_params(2).items()}
+    r = client.get("/session", query_string=params)
+    assert r.status_code == 200
+    config = _session_config(r)
+    assert config["loop"] == params  # posted as is to /api/loops by the page
+    assert config["generate"] is None and config["track"] is None
+
+
+def test_session_without_mode_keeps_full_length_generate(client):
+    config = _session_config(client.get("/session", query_string={"prompt": "jazz", "duration": "30"}))
+    assert config["loop"] is None and config["generate"]["prompt"] == "jazz"
+
+
+def test_session_without_settings_has_nothing_to_play(client):
+    config = _session_config(client.get("/session"))
+    assert config["loop"] is None and config["generate"] is None and config["track"] is None
+
+
+# ---------- Key check and key retries ----------
+
+from services.loops import checks  # noqa: E402
+
+from .conftest import in_key, off_key  # noqa: E402
+
+
+@pytest.mark.parametrize("text", ["E major", "A minor", "Bb major", "F# minor"])
+def test_check_key_in_and_off_key(text):
+    key = Key.parse(text)
+    good = checks.check_key(in_key(key, 3.0), SR, key)
+    bad = checks.check_key(off_key(key, 3.0), SR, key)
+    assert good.fit > 0.95 and good.in_key()
+    assert bad.fit < 0.2 and not bad.in_key()
+    noise = checks.key_fit(np.random.default_rng(0).standard_normal(SR * 3), SR, key)
+    assert 0.45 < noise < 0.7 and noise < checks.MIN_KEY_FIT  # no key at all scores about 7/12
+
+
+def test_off_key_call_is_regenerated_alone(out_dir):
+    spec = spec_from_params(call_params(2))
+    fake = FakeBackend(off_key_takes=1)  # the first phrase of the first pass comes out off key
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    passes = [c for c in fake.calls if c[0] == "inpaint"]
+    assert len(passes) == 2
+    assert len(passes[0][1]) == 2 and passes[1][1] == [passes[0][1][0]]  # only the off-key phrase again
+    assert passes[0][2] != passes[1][2]  # with a new seed
+    assert loop.check.call_attempts == 2 and loop.check.calls_in_key is True
+    assert all(f >= checks.MIN_KEY_FIT for f in loop.check.call_key_fits)
+    assert not any("off key" in w for w in loop.warnings)
+
+
+def test_call_still_off_key_after_retries_warns(out_dir):
+    spec = spec_from_params(call_params(2))
+    fake = FakeBackend(off_key_takes=100)
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    assert len([c for c in fake.calls if c[0] == "inpaint"]) == generate.CALL_ATTEMPTS
+    assert loop.check.calls_in_key is False
+    assert any("still off key" in w for w in loop.warnings)
+
+
+def test_off_key_backing_is_regenerated(out_dir):
+    spec = spec_from_params({**BASE, "mode": "play", "seed": 3})
+    fake = FakeBackend(off_key_backings=1)
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    seeds = [c[2] for c in fake.calls if c[0] == "text_to_audio"]
+    assert len(seeds) == 2 and seeds[0] != seeds[1]
+    assert loop.check.key_ok is True and loop.check.backing_attempts == 2
+
+
+def test_api_off_key_phrase_is_regenerated(out_dir):
+    spec = spec_from_params(call_params(2))
+    api = FakeBackend(name="api", max_regions=1, off_key_takes=1)
+    loop = generate_loop(spec, choose=lambda pref, w: api)
+    phrases = [c for c in api.calls[1:]]
+    assert len(phrases) == 3  # 2 phrases, then the off-key one again
+    assert loop.check.calls_in_key is True and loop.check.call_attempts == 2
+
+
+def test_route_reports_key_checks(client):
+    body = client.post("/api/loops", json=call_params(2)).get_json()
+    c = body["check"]
+    assert c["key_ok"] is True and c["key_fit"] > 0.9 and c["backing_attempts"] == 1
+    assert len(c["call_key_fits"]) == 2 and c["calls_in_key"] is True and c["call_attempts"] == 1
+
+
+def test_backing_is_generated_long_and_trimmed_to_the_loop(out_dir):
+    spec = spec_from_params({**BASE, "mode": "play", "seed": 3})
+    fake = FakeBackend()
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    assert fake.calls[0][1] == pytest.approx(spec.seconds + spec.grid.seconds(generate.TAIL_BARS))  # asked for extra
+    backing, _ = sf.read(loop.backing_path, always_2d=True)
+    assert len(backing) == round(spec.seconds * SR) and np.abs(backing[-40:]).max() > 0.01  # exact length, no silent tail
+
+
+def test_fading_backing_is_regenerated(out_dir):
+    spec = spec_from_params({**BASE, "mode": "play", "seed": 3})
+    fake = FakeBackend(fading_backings=1)
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    assert len([c for c in fake.calls if c[0] == "text_to_audio"]) == 2
+    assert loop.check.tail_ok is True and loop.check.backing_attempts == 2
+    assert checks.bar_loudness(sf.read(loop.backing_path, always_2d=True)[0].T, SR, spec.grid.bar_seconds)[-1] > 0.05
+
+
+def test_calls_are_inpainted_onto_the_backing(out_dir):
+    spec = spec_from_params(call_params(2))
+    fake = FakeBackend()
+    generate_loop(spec, choose=lambda pref, w: fake)
+    kind, regions, _ = fake.calls[1]
+    assert kind == "inpaint" and regions == [(r.start, r.end) for r in spec.call.calls(spec.grid)]

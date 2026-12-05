@@ -5,6 +5,7 @@ numpy
 soundfile
 sounddevice   # audio input/output for services/metrics/demo.py
 matplotlib    # live plots in services/metrics/demo.py
+pytest        # tests/ (python -m pytest tests)
 
 # Local backend only: your stable-audio-3 checkout, installed in editable mode. Set STABLE_AUDIO_PATH first
 # (see README). Using only the API backend? Delete or comment out this line.

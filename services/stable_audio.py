@@ -32,6 +32,8 @@ class StableAudioError(Exception):
 
 def resolve_backend(backend: Optional[str] = None) -> str:
     backend = (backend or os.getenv("STABLE_AUDIO_BACKEND", "api")).lower()
+    if backend == "auto":  # STABLE_AUDIO_BACKEND=auto is for /api/loops; plain generation uses the local model
+        backend = "local"
     if backend not in BACKENDS:
         raise StableAudioError(f"Unknown backend {backend!r}; expected one of {BACKENDS}")
     return backend
@@ -119,9 +121,19 @@ def _get_local_model():
                 "`python -m pip install -r requirements.txt` (see README)"
             )
         _local_model = StableAudioModel.from_pretrained(
-            os.getenv("STABLE_AUDIO_LOCAL_MODEL", "small-music")
+            os.getenv("STABLE_AUDIO_LOCAL_MODEL", "small-music"),
+            device=os.getenv("STABLE_AUDIO_DEVICE") or None,  # e.g. cpu; default: cuda, then mps, then cpu
         )
     return _local_model
+
+
+def local_model():
+    """The loaded local model (loads on first call). Hold `local_lock` while generating with it."""
+    with _local_lock:
+        return _get_local_model()
+
+
+local_lock = _local_lock
 
 
 def _generate_local(prompt: str, duration: float, filename: str) -> None:

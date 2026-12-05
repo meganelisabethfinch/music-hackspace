@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loop test</title>
+<style>
+  :root { color-scheme: light dark; --bg: #fafafa; --ink: #1a1a1a; --muted: #6b6b6b; --line: #ddd;
+          --call: #3b82f6; --gap: #e5e7eb; --bad: #c2410c; --ok: #15803d; }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #141414; --ink: #eee; --muted: #9a9a9a; --line: #333; --gap: #2a2a2a; --bad: #fb923c; --ok: #4ade80; }
+  }
+  body { background: var(--bg); color: var(--ink); font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 24px 16px; }
+  main { max-width: 900px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .muted { color: var(--muted); }
+  table { border-collapse: collapse; width: 100%; margin: 12px 0; font-size: 14px; }
+  td, th { border-bottom: 1px solid var(--line); padding: 4px 8px; text-align: left; vertical-align: top; }
+  th { width: 140px; color: var(--muted); font-weight: 500; }
+  code, pre { font: 13px ui-monospace, monospace; white-space: pre-wrap; word-break: break-word; }
+  .bar { position: relative; height: 34px; border: 1px solid var(--line); border-radius: 4px; overflow: hidden; margin: 8px 0; }
+  .bar div { position: absolute; top: 0; bottom: 0; font-size: 11px; padding: 2px 4px; box-sizing: border-box; }
+  .bar .call { background: var(--call); color: #fff; }
+  .bar .gap { background: var(--gap); }
+  .bar .head { width: 2px; background: var(--bad); padding: 0; }
+  .bad { color: var(--bad); } .ok { color: var(--ok); }
+  audio { width: 100%; margin-top: 8px; }
+  .stems a { margin-right: 12px; }
+  button { font: inherit; padding: 6px 14px; margin-top: 8px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Loop test</h1>
+  <p class="muted">Dev page: POSTs this page's query string (the start page's sessionParams) to <code>/api/loops</code> and loops the result.
+    From the start page, press START, then change <code>/session</code> to <code>/loops-test</code> in the address bar.</p>
+  <table id="params"></table>
+  <p id="status">Generating…</p>
+  <div id="result" hidden>
+    <div class="bar" id="bar"></div>
+    <audio id="audio" controls loop></audio>
+    <p class="stems" id="stems"></p>
+    <table id="info"></table>
+    <button id="again">Generate again (new seed)</button>
+  </div>
+</main>
+<script>
+const params = Object.fromEntries(new URLSearchParams(location.search));
+const $ = id => document.getElementById(id);
+const row = (k, v) => `<tr><th>${k}</th><td>${v}</td></tr>`;
+const esc = s => String(s).replace(/[&<>]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+$("params").innerHTML = Object.entries(params).map(([k, v]) => row(esc(k), `<code>${esc(v)}</code>`)).join("")
+  || row("params", "none: open this page from the start page (see above)");
+
+async function run(body) {
+  $("status").textContent = "Generating… (first request also loads the model, ~10 s)";
+  $("result").hidden = true;
+  const t0 = performance.now();
+  const r = await fetch("/api/loops", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const d = await r.json();
+  const wall = ((performance.now() - t0) / 1000).toFixed(1);
+  if (!r.ok) { $("status").innerHTML = `<span class="bad">HTTP ${r.status}: ${esc(d.error)}</span>`; return; }
+  $("status").textContent = `Done in ${wall} s.`;
+  $("result").hidden = false;
+
+  const pct = t => `${(100 * t / d.seconds).toFixed(3)}%`;
+  $("bar").innerHTML =
+    d.call_regions.map(c => `<div class="call" style="left:${pct(c.start)};width:${pct(c.end - c.start)}">call ${c.variation + 1}</div>`).join("") +
+    d.gap_regions.map(g => `<div class="gap" style="left:${pct(g.start)};width:${pct(g.end - g.start)}">you</div>`).join("") +
+    `<div class="head" id="head"></div>`;
+  const audio = $("audio");
+  audio.src = d.mix_url; audio.play().catch(() => {});
+  const tick = () => { $("head").style.left = pct(audio.currentTime); requestAnimationFrame(tick); };
+  tick();
+
+  $("stems").innerHTML = [["mix", d.mix_url], ["backing", d.backing_url], ["call", d.call_url]]
+    .filter(([, u]) => u).map(([n, u]) => `<a href="${u}" target="_blank">${n}.wav</a>`).join("");
+  const c = d.check, flag = ok => ok === undefined ? "" : ok ? ' <span class="ok">ok</span>' : ' <span class="bad">off</span>';
+  $("info").innerHTML = [
+    row("backend", d.backend), row("seed", d.seed),
+    row("loop", `${d.bars} bars, ${d.seconds} s at ${d.bpm} BPM, ${esc(d.key)}` + (d.trading_bars ? `, trading ${d.trading_bars}s` : ", play mode")),
+    row("tempo found", `${c.bpm_found}${flag(c.bpm_ok)}`), row("key found", `${esc(c.key_found)}${flag(c.key_ok)}`),
+    c.call_key_fits ? row("call key fits", `${c.call_key_fits.join(", ")}${flag(c.calls_in_key)} (${c.call_attempts} passes)`) : "",
+    row("loop end", `${c.tail_ok ? "no fade" : "fades out"}${flag(c.tail_ok)} (${c.backing_attempts} backing tries)`),
+    row("timings (s)", Object.entries(d.timings).map(([k, v]) => `${k} ${v}`).join(", ")),
+    row("warnings", d.warnings.length ? d.warnings.map(esc).join("<br>") : "none"),
+    ...Object.entries(d.prompts).map(([k, v]) => row(`${k} prompt`, `<code>${esc(v)}</code>`)),
+  ].join("");
+}
+$("again").onclick = () => run({ ...params, seed: undefined });
+run(params);
+</script>
+</body>
+</html>
