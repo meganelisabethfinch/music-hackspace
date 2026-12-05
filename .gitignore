@@ -226,3 +226,10 @@ __marimo__/
 
 # Generated audio
 static/audio/
+
+# Start page (React source in start-page/, compiled output is templates/start.html)
+start-page/node_modules/
+start-page/dist/
+start-page/screenshots/
+# the rule "lib/" above would otherwise hide start-page/src/lib/
+!start-page/src/lib/

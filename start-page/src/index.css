@@ -1,0 +1,87 @@
+@import "tailwindcss";
+
+/* Fonts are bundled locally (latin subset only, all copy is ASCII); vite-plugin-singlefile inlines them. */
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2") format("woff2-variations");
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("../node_modules/@fontsource-variable/geist-mono/files/geist-mono-latin-wght-normal.woff2") format("woff2-variations");
+}
+
+/*
+ * Theme: dark studio hardware. One cool-neutral grey family, one accent (signal orange).
+ *
+ * SHAPE RULE (one radius system):
+ *   --radius-panel   12px  panels, pads, modules, the session sheet
+ *   --radius-control  8px  every small control: chips, segmented buttons, selects, inputs, tags, START
+ * No other radii. Shadows are subtle, black-tinted and used only to lift pads; no glows.
+ *
+ * Measured contrast: ink on panel 14.5, muted on panel 6.9, muted on raised 5.7, accent on panel 6.2, accent-ink on accent 6.7.
+ */
+@theme {
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, Consolas, monospace;
+
+  --color-bg: #0e1013;
+  --color-panel: #15181c;
+  --color-panel-2: #1b1f24;
+  --color-raised: #232830;
+  --color-line: #2a3038;
+  --color-line-strong: #3a424c;
+  --color-ink: #e6e8eb;
+  --color-muted: #99a2ad;
+  --color-accent: #ff6a1a;
+  --color-accent-ink: #1a0b02;
+
+  --radius-panel: 12px;
+  --radius-control: 8px;
+}
+
+html { background: var(--color-bg); color-scheme: dark; }
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+::placeholder { color: var(--color-muted); opacity: 1; }
+button { font: inherit; cursor: pointer; }
+button:disabled { cursor: not-allowed; }
+
+/* Tempo slider: styled native range input (keyboard and screen reader behaviour intact). */
+input[type="range"] {
+  -webkit-appearance: none; appearance: none;
+  width: 100%; height: 24px; background: transparent; margin: 0; cursor: pointer;
+}
+input[type="range"]::-webkit-slider-runnable-track {
+  height: 4px; border-radius: 2px;
+  background: linear-gradient(to right, var(--color-accent) var(--fill, 50%), var(--color-line-strong) var(--fill, 50%));
+}
+input[type="range"]::-moz-range-track { height: 4px; border-radius: 2px; background: var(--color-line-strong); }
+input[type="range"]::-moz-range-progress { height: 4px; border-radius: 2px; background: var(--color-accent); }
+input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none; appearance: none; margin-top: -8px;
+  width: 20px; height: 20px; border-radius: 50%;
+  background: var(--color-ink); border: 2px solid var(--color-accent);
+}
+input[type="range"]::-moz-range-thumb {
+  width: 16px; height: 16px; border-radius: 50%;
+  background: var(--color-ink); border: 2px solid var(--color-accent);
+}
+
+details > summary { list-style: none; }
+details > summary::-webkit-details-marker { display: none; }

@@ -34,6 +34,16 @@ The local backend doesn't download anything if the weights are already in your H
 `HF_HUB_OFFLINE=1` so it only ever uses the cached copy. If you don't have the weights yet, set
 `HF_HUB_OFFLINE=0` for the first run to let it download them.
 
+## Start page
+
+The `/start` page is a React app in `start-page/`, compiled to a single file in `templates/start.html` (generated, do not edit by hand). To regenerate it after changing `start-page/src`:
+
+```bash
+cd start-page && npm install && npm run build
+```
+
+Restart Flask afterwards, as it caches templates when not in debug mode.
+
 ## Backends
 
 Set `STABLE_AUDIO_BACKEND` in `.env`:
