@@ -1,5 +1,22 @@
 {% extends "base.html" %}
 {% block title %}Session · Music Hackspace{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='session/session.css') }}">
+<script type="module" src="{{ url_for('static', filename='session/session.js') }}"></script>
+{% endblock %}
 {% block content %}
-<h1>Session</h1>
+<div class="session">
+  <header class="dials" id="dials" aria-label="Metrics"></header>
+
+  <main class="player">
+    <div class="timeline">
+      <canvas id="timeline" aria-label="Playback timeline: click or drag to seek"></canvas>
+    </div>
+    <div class="transport">
+      <button id="play" class="play" aria-label="Play">Play</button>
+      <span class="clock" id="clock">0:00 / 0:00</span>
+    </div>
+  </main>
+</div>
+<script id="session-config" type="application/json">{{ config | tojson }}</script>
 {% endblock %}

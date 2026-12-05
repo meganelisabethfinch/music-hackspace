@@ -117,9 +117,12 @@ class NoteDensity(Metric):
         self.window_seconds = window_seconds
         self.silence_db = silence_db
         self.onsets = deque()
+        self.first_time = None
         self.time = 0.0
 
     def update(self, frame: Frame) -> None:
+        if self.first_time is None:
+            self.first_time = frame.time
         self.time = frame.time
         if frame.onset and frame.rms_db >= self.silence_db:
             self.onsets.append(frame.time)
@@ -128,5 +131,5 @@ class NoteDensity(Metric):
 
     @property
     def value(self) -> Optional[float]:
-        span = min(self.window_seconds, self.time)
+        span = min(self.window_seconds, self.time - self.first_time) if self.first_time is not None else 0
         return len(self.onsets) / span if span > 0 else None

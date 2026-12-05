@@ -1,11 +1,50 @@
-body {
-  margin: 0;
-  font-family: system-ui, sans-serif;
-  line-height: 1.5;
+/* Shared theme for the Flask pages. Mirrors the tokens and fonts of start-page/src/index.css: keep in sync. */
+@font-face {
+  font-family: "Geist";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/geist.woff2") format("woff2-variations");
+}
+@font-face {
+  font-family: "Geist Mono";
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  src: url("fonts/geist-mono.woff2") format("woff2-variations");
 }
 
-main {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: 2rem 1rem;
+:root {
+  --font-sans: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, Consolas, monospace;
+
+  --color-bg: #0e1013;
+  --color-panel: #15181c;
+  --color-panel-2: #1b1f24;
+  --color-raised: #232830;
+  --color-line: #2a3038;
+  --color-line-strong: #3a424c;
+  --color-ink: #e6e8eb;
+  --color-muted: #99a2ad;
+  --color-accent: #ff6a1a;
+  --color-accent-ink: #1a0b02;
+
+  --radius-panel: 12px;
+  --radius-control: 8px;
 }
+
+html { background: var(--color-bg); color-scheme: dark; }
+body {
+  margin: 0;
+  background: var(--color-bg);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 16px;
+  line-height: 1.5;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+}
+
+:focus-visible { outline: 2px solid var(--color-accent); outline-offset: 2px; }
+button { font: inherit; cursor: pointer; }
+button:disabled { cursor: not-allowed; }
