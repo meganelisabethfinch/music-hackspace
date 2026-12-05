@@ -4,8 +4,8 @@ Call mode: the player's own instrument plays a phrase, then the band plays on al
 player answers. `variations` different calls take turns, then the loop (and the calls) repeat.
 
 Order: 1) the backing loop from the start page's prompt; 2) the calls made FROM that backing (local model: the
-backing goes back in and only the call bars are regenerated with the lead added, so the calls follow the band's
-chords, tone, key and groove; the player's bars stay the original backing).
+backing goes back in and the call bars are regenerated with a lead, so the calls follow the band's chords, key and
+groove; only that lead is kept (stem-separated) and added over the original backing, which is untouched in every bar).
 """
 import os
 import random
@@ -16,9 +16,11 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from scripts import call_response
+
 from . import checks
 from .backends import ApiBackend, Backend, choose_backend
-from .prompts import INSTRUMENTS, backing_prompt, call_in_context_prompt, call_prompt
+from .prompts import INSTRUMENTS, backing_prompt, call_prompt
 from .types import CallPattern, Grid, Key, Loop, LoopCheck, LoopError, LoopSpec, Region, default_variations
 
 OUTPUT_DIR = Path(__file__).resolve().parents[2] / "audio" / "loops"  # served by /media
@@ -26,6 +28,7 @@ OUTPUT_DIR = Path(__file__).resolve().parents[2] / "audio" / "loops"  # served b
 BACKING_CFG = 1.0
 CALL_CFG = 3.0
 BACKING_GAIN, CALL_GAIN, PEAK = 0.6, 1.0, 0.95
+LEAD_GAIN = 1.5       # local: separated lead over the untouched backing (louder than the model plays it)
 FADE_SECONDS = 0.02
 BPM_TOLERANCE = 0.04  # within 4% of the target counts as on tempo
 BACKING_ATTEMPTS = 3  # backing regenerated (new seed) if its key is wrong or it fades out
@@ -139,19 +142,23 @@ def _phrase_score(y: np.ndarray, sr: int, key: Key) -> Tuple[bool, float]:
 
 def generate_calls_on_backing(spec: LoopSpec, backend: Backend, backing: np.ndarray,
                               prompt: str) -> Tuple[np.ndarray, List[float], int]:
-    """Local: the backing with the calls in it. The backing goes back into the model and only the call bars are
-    regenerated (with the lead), so each call follows the band. Calls that are off key (compared with the scale and
-    with the backing's own key fit in those bars) or add nothing are regenerated alone, in context, with a new seed.
-    Returns (backing with calls, key fit per call, passes used). Outside the call bars it is exactly the backing."""
+    """Local: the backing with the calls in it, made by scripts/call_response.py's call_bars. The backing goes back
+    into the model, the call bars are regenerated with a lead, and only the separated lead is added over the backing.
+    Calls that are off key (compared with the scale and with the backing's own key fit in those bars) or whose lead is
+    missing (the model played another instrument, so the stem is near silent: MIN_ADDED_RMS) are
+    regenerated alone, in context, with a new seed.
+    Returns (backing with calls, key fit per call, passes used). Outside the call bars it is exactly the backing, and
+    inside them it is the backing plus the lead."""
     sr, n = backend.sample_rate, backing.shape[1]
     calls = spec.call.calls(spec.grid)
     spans = [(_samples(r.start, sr), min(n, _samples(r.end, sr))) for r in calls]
     current = backing.copy()
+    lead = call_response.demucs_lead(INSTRUMENTS[spec.call.instrument][0])  # keep only the lead; backing untouched
     best = [(False, -1.0)] * len(calls)
     todo, attempt = list(range(len(calls))), 0
     while todo and attempt < CALL_ATTEMPTS:
-        out = backend.inpaint(current, [(calls[i].start, calls[i].end) for i in todo], prompt,
-                              spec.seed + 1 + attempt * SEED_STEP, CALL_CFG)
+        out = call_response.call_bars(backend.inpaint, current, sr, [(calls[i].start, calls[i].end) for i in todo],
+                                      prompt, spec.seed + 1 + attempt * SEED_STEP, CALL_CFG, LEAD_GAIN, lead)
         for i in todo:
             a, b = spans[i]
             take, base = out[:, a:b], backing[:, a:b]
@@ -278,9 +285,10 @@ def _render(spec: LoopSpec, backend: Backend, out_dir: Path, timings: dict) -> L
     if spec.call:
         t = time.perf_counter()
         if backend.max_regions is None:  # local: calls made on the backing itself
-            prompts["call"] = call_in_context_prompt(spec.style.prompt, spec.call)
+            prompts["call"] = call_response.lead_prompt(INSTRUMENTS[spec.call.instrument][0], spec.grid.bpm,
+                                                        spec.grid.key)
             heard, call_fits, call_attempts = generate_calls_on_backing(spec, backend, backing, prompts["call"])
-            call = heard - backing  # roughly the lead alone (the model also re-plays the band in the call bars)
+            call = heard - backing  # exactly the separated lead (x LEAD_GAIN); the backing is untouched
         else:  # API: separate phrases placed on the grid
             prompts["call"] = call_prompt(spec.call, spec.grid)
             call, call_fits, call_attempts = generate_call_phrases(spec, backend, backing.shape[0], prompts["call"])
