@@ -29,6 +29,7 @@ BACKING_ATTEMPTS = 2  # backing regenerated (new seed) if its key doesn't match
 CALL_ATTEMPTS = 4     # passes over the call phrases; each retry regenerates only the phrases that failed
 MIN_CALL_RMS = 0.04   # a call phrase quieter than this counts as missing
 SEED_STEP = 7919      # seed offset between attempts
+TAIL_PAD = 0.5        # seconds generated past the loop end and trimmed off
 PLAY_BARS = 8
 
 _INSTRUMENT_ALIASES = {"saxophone": "sax", "vocal": "voice", "vocals": "voice", "keys": "piano", "drum": "drums"}
@@ -172,7 +173,10 @@ def generate_backing(spec: LoopSpec, backend: Backend) -> Tuple[np.ndarray, "che
     """The backing loop; regenerated with a new seed if it isn't in the asked key (keeps the best fit)."""
     best = None
     for attempt in range(BACKING_ATTEMPTS):
-        audio = backend.text_to_audio(spec.style.prompt, spec.seconds, spec.seed + attempt * SEED_STEP, BACKING_CFG)
+        # The model ends clips with up to ~0.1 s of silence, which drops out at every loop repeat: generate a little
+        # extra and keep exactly the loop length.
+        audio = backend.text_to_audio(spec.style.prompt, spec.seconds + TAIL_PAD, spec.seed + attempt * SEED_STEP,
+                                      BACKING_CFG)[:, :_samples(spec.seconds, backend.sample_rate)]
         key = checks.check_key(audio, backend.sample_rate, spec.grid.key)
         if best is None or (key.matches, key.fit) > (best[1].matches, best[1].fit):
             best = (audio, key, attempt + 1)

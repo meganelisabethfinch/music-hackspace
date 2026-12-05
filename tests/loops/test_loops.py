@@ -325,3 +325,12 @@ def test_route_reports_key_checks(client):
     c = body["check"]
     assert c["key_ok"] is True and c["key_fit"] > 0.9 and c["backing_attempts"] == 1
     assert len(c["call_key_fits"]) == 2 and c["calls_in_key"] is True and c["call_attempts"] == 1
+
+
+def test_backing_is_generated_long_and_trimmed_to_the_loop(out_dir):
+    spec = spec_from_params({**BASE, "mode": "play", "seed": 3})
+    fake = FakeBackend()
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    assert fake.calls[0][1] == pytest.approx(spec.seconds + generate.TAIL_PAD)  # asked for extra
+    backing, _ = sf.read(loop.backing_path, always_2d=True)
+    assert len(backing) == round(spec.seconds * SR) and np.abs(backing[-40:]).max() > 0.01  # exact length, no silent tail
