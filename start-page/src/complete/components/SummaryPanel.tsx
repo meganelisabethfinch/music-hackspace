@@ -1,7 +1,22 @@
 import { LitButton } from "../../components/LitButton";
-import { expertVerdict, formatTime, fraction, sparkPath, type MetricInfo, type MetricStats, type PageData } from "../data";
+import {
+  expertVerdict, formatTime, fraction, sparkPath,
+  type MetricInfo, type MetricStats, type PageData, type SessionSettings, type SessionSummary,
+} from "../data";
+import { SampleBadge } from "./SampleBadge";
 
 const SPARK_W = 240, SPARK_H = 40;
+const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/** "Guitar · E minor · 96 BPM · Play along": the session's real settings. */
+function settingsLine(s: SessionSettings) {
+  return [
+    s.instrument !== "other" && capitalise(s.instrument),
+    s.key,
+    s.tempo && `${s.tempo} BPM`,
+    s.mode === "call" ? "Call and response" : s.mode === "play" ? "Play along" : null,
+  ].filter(Boolean).join(" · ");
+}
 
 // Where the average sits between the metric's two ends, with the pro range shaded where it is known.
 function Scale({ info, stats }: { info: MetricInfo; stats: MetricStats }) {
@@ -66,18 +81,14 @@ function StatTile({ info, stats, end }: { info: MetricInfo; stats: MetricStats |
   );
 }
 
-export function SummaryPanel({ data }: { data: PageData }) {
-  const { summary } = data;
+export function SummaryPanel({ data, summary }: { data: PageData; summary: SessionSummary }) {
+  const settings = settingsLine(data.session);
   return (
     <section aria-labelledby="summary-title" className="rounded-panel border border-line bg-panel p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 id="summary-title" className="m-0 text-3xl font-semibold tracking-tight">Session complete</h1>
-          <p className="mt-1.5 text-[15px] text-muted">
-            {summary
-              ? <>You played for <span className="font-mono text-ink">{formatTime(summary.played_seconds)}</span>. Here's how it went.</>
-              : "There's no session to sum up: it may have expired, or the server restarted."}
-          </p>
+          {settings && <p className="mt-1.5 text-[15px] text-muted">{settings}</p>}
         </div>
         <div className="flex gap-2.5">
           <a href={data.startUrl}
@@ -93,11 +104,18 @@ export function SummaryPanel({ data }: { data: PageData }) {
         </div>
       </header>
 
-      {summary && (
-        <div className="mt-5 grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3">
-          {data.metrics.map(m => <StatTile key={m.name} info={m} stats={summary.metrics[m.name] ?? null} end={summary.end} />)}
-        </div>
-      )}
+      <div className="mt-5 flex items-center justify-between gap-3 border-t border-line pt-4">
+        <h2 className="m-0 text-base font-semibold">
+          How you played
+          <span className="ml-2 text-sm font-normal text-muted">
+            for <span className="font-mono">{formatTime(summary.playedSeconds)}</span>
+          </span>
+        </h2>
+        <SampleBadge />
+      </div>
+      <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3">
+        {data.metrics.map(m => <StatTile key={m.name} info={m} stats={summary.metrics[m.name] ?? null} end={summary.trackSeconds} />)}
+      </div>
     </section>
   );
 }

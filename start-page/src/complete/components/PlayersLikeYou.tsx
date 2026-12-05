@@ -1,21 +1,32 @@
 import { LitButton } from "../../components/LitButton";
-import type { PlayerMatch } from "../data";
+import { percent, type ArtistMatch, type Matches, type Persona } from "../data";
+import { PanelTitle } from "./SampleBadge";
+
+// The three kinds of match POST /api/analyse recommends (docs/player-analysis.md), in words for the player.
+const KINDS: { key: keyof Matches; label: string }[] = [
+  { key: "mirror", label: "Plays like you" },
+  { key: "stretch", label: "Stretches you" },
+  { key: "foil", label: "Challenges you" },
+];
 
 // Rows in the style of the start page's session sheet: one line per player, separated by hairlines.
-function PlayerRow({ player }: { player: PlayerMatch }) {
+function PlayerRow({ label, match, persona }: { label: string; match: ArtistMatch; persona: Persona }) {
   return (
     <li className="flex items-center gap-3 border-b border-line py-3 last:border-b-0">
       <span aria-hidden className="grid size-10 shrink-0 place-items-center rounded-full border border-line bg-raised font-semibold">
-        {player.name[0]}
+        {persona.name[0]}
       </span>
       <div className="min-w-0 flex-1">
         <p className="m-0 flex items-center gap-2 font-medium">
-          {player.name}
-          <span className="rounded-control border border-line-strong px-2 text-[11px] font-medium text-muted">{player.instrument}</span>
+          {persona.name}
+          <span className="rounded-control border border-line-strong px-2 text-[11px] font-medium text-muted">{persona.instrument}</span>
+          <span className="text-[13px] font-normal text-muted">{persona.distance}</span>
         </p>
-        <p className="m-0 truncate text-[13px] text-muted">{player.level} · {player.shared}</p>
+        <p className="m-0 truncate text-[13px] text-muted">
+          <span className="text-ink">{label}</span> · plays like {match.name}{match.why ? `: ${match.why}` : ""}
+        </p>
       </div>
-      <span className="font-mono text-sm font-semibold text-accent">{player.match}%</span>
+      <span className="font-mono text-sm font-semibold text-accent">{percent(match.score)}</span>
       <LitButton lit={false} disabled title="Coming soon"
                  className="h-9 rounded-control border border-line bg-panel-2 px-3.5 text-sm font-medium text-muted">
         Jam
@@ -24,13 +35,12 @@ function PlayerRow({ player }: { player: PlayerMatch }) {
   );
 }
 
-export function PlayersLikeYou({ players }: { players: PlayerMatch[] }) {
+export function PlayersLikeYou({ matches, personas }: { matches: Matches; personas: Record<keyof Matches, Persona> }) {
   return (
     <section aria-labelledby="players-like-you" className="rounded-panel border border-line bg-panel p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-      <h2 id="players-like-you" className="m-0 text-base font-semibold">Players like you</h2>
-      <p className="mb-1 mt-1 text-sm text-muted">People at a similar level, who you could jam with.</p>
+      <PanelTitle id="players-like-you" title="Players like you" note="People near you to jam with next." />
       <ul className="m-0 list-none p-0">
-        {players.map(p => <PlayerRow key={p.name} player={p} />)}
+        {KINDS.map(k => <PlayerRow key={k.key} label={k.label} match={matches[k.key]} persona={personas[k.key]} />)}
       </ul>
     </section>
   );

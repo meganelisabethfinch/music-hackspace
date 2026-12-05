@@ -4,39 +4,87 @@ Flask app with three pages (`/start`, `/session`, `/complete`) and a Python back
 
 ## Setup
 
-Create the conda env, tell it where your stable-audio-3 repo is, and install everything:
+The app generates backing tracks with Stable Audio, using either backend (or both):
+
+| Backend | Runs | Needs | Notes |
+|---|---|---|---|
+| `api` | on Stability AI's servers | an API key (paid per generation) | up to 190 s per track; no GPU or model download |
+| `local` | on this machine | a [stable-audio-3](https://github.com/Stability-AI/stable-audio-3) checkout and its model weights | `small-music` / `small-sfx` run on a Mac or CPU (up to 120 s); `medium` needs a CUDA GPU (up to 380 s) |
+
+### 1. Create the environment
+
+Use `python -m pip` rather than `pip` throughout: it always installs into the active environment, even if
+another `pip` (e.g. Homebrew's) comes first on your `PATH`.
 
 ```bash
 conda create -n musichackspace python=3.10 -y    # stable-audio-3 needs Python >= 3.10
 conda activate musichackspace
-conda env config vars set STABLE_AUDIO_PATH=/path/to/stable-audio-3   # your stable-audio-3 checkout
-conda activate musichackspace                    # re-activate so the variable takes effect
-pip install -r requirements.txt                  # app deps + stable-audio-3 (editable) from STABLE_AUDIO_PATH
+cp .env.example .env                             # settings for both backends live here
 ```
 
-`STABLE_AUDIO_PATH` is now saved on the env: it's set every time you `conda activate musichackspace`.
-To change it later, re-run the `conda env config vars set` line, re-activate, and `pip install -r requirements.txt` again.
-(You can also override it for the app only by setting `STABLE_AUDIO_PATH` in `.env`.)
+### 2a. API backend
 
-Then configure and run:
+The last line of `requirements.txt` installs stable-audio-3 for the local backend. You don't need it, so
+delete or comment it out (`# -e ${STABLE_AUDIO_PATH}`), then:
 
 ```bash
-cp .env.example .env    # choose the backend; add STABILITY_API_KEY if using the api backend
+python -m pip install -r requirements.txt
+```
+
+In `.env`, set:
+
+```bash
+STABLE_AUDIO_BACKEND=api
+STABILITY_API_KEY=sk-...    # from https://platform.stability.ai/account/keys
+```
+
+### 2b. Local backend
+
+Point the env at your stable-audio-3 checkout, then install the app plus stable-audio-3 (the last line of
+`requirements.txt` installs it from `STABLE_AUDIO_PATH`):
+
+```bash
+conda env config vars set STABLE_AUDIO_PATH=/path/to/stable-audio-3
+conda activate musichackspace                    # re-activate so the variable takes effect
+python -m pip install -r requirements.txt
+```
+
+In `.env`, set:
+
+```bash
+STABLE_AUDIO_BACKEND=local
+STABLE_AUDIO_LOCAL_MODEL=small-music    # or small-sfx; medium needs a CUDA GPU
+```
+
+- **Where the path is stored:** `STABLE_AUDIO_PATH` is saved on the conda env, so it's set on every
+  `conda activate musichackspace`. To change it, re-run the `conda env config vars set` line,
+  re-activate, and `python -m pip install -r requirements.txt` again. You can also set `STABLE_AUDIO_PATH`
+  in `.env` to override it for the app only.
+- **Model weights:** nothing is downloaded if the weights are already in your Hugging Face cache
+  (`~/.cache/huggingface/hub`, e.g. from running stable-audio-3 before). `.env.example` sets
+  `HF_HUB_OFFLINE=1`, so the app only ever uses the cached copy. If you don't have the weights yet,
+  set `HF_HUB_OFFLINE=0` for the first run to let it download them.
+- **Speed:** the model loads on the first request (~20 s) and stays in memory, so later requests take
+  a few seconds.
+
+### Both backends
+
+Do 2b (it installs everything 2a does), and add `STABILITY_API_KEY` to `.env`. `STABLE_AUDIO_BACKEND`
+sets the default; a single request can use the other with `"backend": "api"` or `"backend": "local"`
+(see [API](#api)).
+
+### 3. Run
+
+```bash
 python app.py
 ```
 
-Open http://localhost:5001 (it redirects to `/start`). Set `PORT` in `.env` to use another port; avoid 5000 on macOS, where the AirPlay Receiver answers with 403.
-
-### Model weights
-
-The local backend doesn't download anything if the weights are already in your Hugging Face cache
-(`~/.cache/huggingface/hub`, e.g. from running stable-audio-3 before). `.env.example` sets
-`HF_HUB_OFFLINE=1` so it only ever uses the cached copy. If you don't have the weights yet, set
-`HF_HUB_OFFLINE=0` for the first run to let it download them.
+Open http://localhost:5001 (it redirects to `/start`). Set `PORT` in `.env` to use another port; avoid
+5000 on macOS, where the AirPlay Receiver answers with 403.
 
 ## Start and complete pages
 
-The `/start` and `/complete` pages are React apps in `start-page/` (`src/` and `src/complete/`), each compiled to a single file: `templates/start.html` and `templates/complete.html` (generated, do not edit by hand). Flask passes `/complete` its data as JSON; under `npm run dev` it uses demo data at `/complete.html`. The "sounded like" and "players like you" panels are mock data for now (`src/complete/data.ts`). To regenerate both after changing `start-page/src`:
+The `/start` and `/complete` pages are React apps in `start-page/` (`src/` and `src/complete/`), each compiled to a single file: `templates/start.html` and `templates/complete.html` (generated, do not edit by hand). `npm run dev` serves both, `/complete.html` with example settings. To regenerate both after changing `start-page/src`:
 
 ```bash
 cd start-page && npm install && npm run build
@@ -46,21 +94,15 @@ Restart Flask afterwards, as it caches templates when not in debug mode.
 
 The build also copies `start-page/public/static/start/` (pad photos, `artists.json`, credits page) to `static/start/`. `artists.json` is generated by `start-page/scripts/export_artists.py` from the wsim-tools tag parquet, the curated tags and (optional 4th argument) the artist_embeddings parquet, which sets the order: curated first, then by WASABI popularity, and search ranks by that order (WASABI data, CC BY-NC-SA, non-commercial). Photo credits live in `start-page/CREDITS.md`; regenerate them with `node scripts/gen-credits.mjs`.
 
-## Backends
-
-Set `STABLE_AUDIO_BACKEND` in `.env`:
-
-| Backend | Needs | Notes |
-|---|---|---|
-| `api` | `STABILITY_API_KEY` | Stability AI hosted API, returns wav, up to 190 s |
-| `local` | `STABLE_AUDIO_PATH` + `pip install -r requirements.txt` | Runs on this machine, returns wav. `STABLE_AUDIO_LOCAL_MODEL` picks the model (`small-music`/`small-sfx` work on a Mac; `medium` needs a CUDA GPU). The model loads on the first request (~20s) and stays in memory, so later requests take a few seconds. |
-
 ## Structure
 
 ```
-app.py                    # routes: pages + POST /api/generate
+app.py                    # routes: pages + POST /api/generate + POST /api/analyse
 services/stable_audio.py  # Stable Audio wrapper (api + local backends)
-templates/                # base.html + start/session/complete
+services/improv/          # player analysis: recording -> style -> who to jam with (docs/player-analysis.md)
+tests/                    # pytest tests/test_analysis.py
+templates/                # base.html + session; start and complete are generated from start-page/
+start-page/               # React source of /start and /complete (npm run build)
 static/style.css
 ```
 
@@ -70,9 +112,26 @@ static/style.css
 
 Tracks are saved in `audio/` (git-ignored). `duration` is capped to what the backend can make (api 190 s, `small-music` 120 s, `medium` 380 s). The filename comes from the prompt and length, so the same request again reuses the saved file instead of generating (and paying) again.
 
+`POST /api/analyse` (multipart: `audio` file + start-page settings `root`, `mode`, `tempo`, `artists`, `genres`, `instrument`, plus an optional `hero`) → the player's style, three matches to jam with (mirror, stretch, foil) and the path of jams to their hero. Needs `pip install -r requirements-analysis.txt` and `bash scripts/setup_analysis_data.sh`; see [docs/player-analysis.md](docs/player-analysis.md).
+
 ## Session page
 
 `/session` gets its backing track in one of two ways:
 
 - From START: `/session?prompt=...&duration=...` shows "Generating…", calls `/api/generate`, then plays the result.
 - For testing without generating: `/session?file=<name>` plays any file you put in `audio/` (wav, flac or ogg).
+
+The **Finish** button goes to `/complete` with the same settings (`/complete?file=...&key=...&tempo=...`).
+
+## Complete page
+
+`/complete` sums up the session: the summary across the top (how you played, per metric), who you sounded like
+(left) and players to jam with next (right). Its settings line and its Play again / New session buttons are real;
+**every result on it is a placeholder for now**, marked "Sample data" on the page. The sample values live in one
+file, `start-page/src/complete/placeholder.ts`, in the shapes the real data will have:
+
+| On the page | Placeholder | Real source, once connected |
+|---|---|---|
+| How you played | `PLACEHOLDER_SUMMARY` | the session's metrics (`services/metrics`; `/session` does not send them for now) |
+| You sounded most like | `PLACEHOLDER_SOUNDS_LIKE` | `you_sound_like` from `POST /api/analyse` |
+| Players like you | `PLACEHOLDER_MATCHES`, `PLACEHOLDER_PERSONAS` | `matches` (mirror, stretch, foil) from `POST /api/analyse`; the players are invented until there is a player database |
