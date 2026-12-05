@@ -34,9 +34,9 @@ The local backend doesn't download anything if the weights are already in your H
 `HF_HUB_OFFLINE=1` so it only ever uses the cached copy. If you don't have the weights yet, set
 `HF_HUB_OFFLINE=0` for the first run to let it download them.
 
-## Start page
+## Start and complete pages
 
-The `/start` page is a React app in `start-page/`, compiled to a single file in `templates/start.html` (generated, do not edit by hand). To regenerate it after changing `start-page/src`:
+The `/start` and `/complete` pages are React apps in `start-page/` (`src/` and `src/complete/`), each compiled to a single file: `templates/start.html` and `templates/complete.html` (generated, do not edit by hand). Flask passes `/complete` its data as JSON; under `npm run dev` it uses demo data at `/complete.html`. The "sounded like" and "players like you" panels are mock data for now (`src/complete/data.ts`). To regenerate both after changing `start-page/src`:
 
 ```bash
 cd start-page && npm install && npm run build
