@@ -1,0 +1,162 @@
+[
+  {
+    "name": "Ed Sheeran",
+    "slug": "ed-sheeran",
+    "file": "out/ed-sheeran.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Ed_Sheeran_2022_(3x4_crop).jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/0/03/Ed_Sheeran_2022_%283x4_crop%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC BY 2.0",
+    "author": "Number 10",
+    "note": ""
+  },
+  {
+    "name": "Oasis",
+    "slug": "oasis",
+    "file": "out/oasis.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Oasis_-_Principality_Stadium,_Cardiff_-_Friday_4th_July_2025_member_collage.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/c/c0/Oasis_-_Principality_Stadium%2C_Cardiff_-_Friday_4th_July_2025_member_collage.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC BY 4.0",
+    "author": "Raph_PH",
+    "note": "Liam Gallagher only (top-left panel of the Wikipedia infobox member collage); no usable freely-licensed group shot found"
+  },
+  {
+    "name": "Frank Sinatra",
+    "slug": "frank-sinatra",
+    "file": "out/frank-sinatra.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Frank_Sinatra_(1957_studio_portrait_close-up).jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/e/e3/Frank_Sinatra_%281957_studio_portrait_close-up%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "Public domain",
+    "author": "Photograph by Capitol Records, per a credit found in the 1959 edition of the International Celebrity Register ",
+    "note": ""
+  },
+  {
+    "name": "Coldplay",
+    "slug": "coldplay",
+    "file": "out/coldplay.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:ColdplayWembley120925_(cropped).jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/c/cc/ColdplayWembley120925_%28cropped%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC BY 4.0",
+    "author": "Raph_PH",
+    "note": "3 of 4 members fit in the square (Will Champion, Chris Martin, Jonny Buckland); Guy Berryman cropped out"
+  },
+  {
+    "name": "Adele",
+    "slug": "adele",
+    "file": "out/adele.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Adele_2016.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/7/7c/Adele_2016.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC BY 2.0",
+    "author": "Marc E.",
+    "note": ""
+  },
+  {
+    "name": "Daft Punk",
+    "slug": "daft-punk",
+    "file": "out/daft-punk.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Daft_Punk_in_2013_2-_centered.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/6/68/Daft_Punk_in_2013_2-_centered.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC BY 4.0",
+    "author": "Sony Music Entertainment, additional editing by W.carter",
+    "note": "Both members in helmets"
+  },
+  {
+    "name": "Portishead",
+    "slug": "portishead",
+    "file": "out/portishead.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Beth_Gibbons_-_Portishead_-_Roskilde_Festival_2011_-_Orange_Scene_(cropped).jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/6/67/Beth_Gibbons_-_Portishead_-_Roskilde_Festival_2011_-_Orange_Scene_%28cropped%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC BY-SA 4.0",
+    "author": "Bill Ebbesen",
+    "note": "Beth Gibbons (vocalist) only; no usable group shot"
+  },
+  {
+    "name": "Pink Floyd",
+    "slug": "pink-floyd",
+    "file": "out/pink-floyd.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Pink_Floyd_1967_with_Syd_Barrett_(higher_quality).jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/9/92/Pink_Floyd_1967_with_Syd_Barrett_%28higher_quality%29.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "Public domain",
+    "author": "Hit Parader magazine This is a retouched picture, which means that it has been digitally altered from its orig",
+    "note": "1967 lineup; 3 of 4 members fit (Wright, Waters, Barrett), Nick Mason cropped out; Wikipedia infobox image is only 306px"
+  },
+  {
+    "name": "Radiohead",
+    "slug": "radiohead",
+    "file": "out/radiohead.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:RadioheadO2211125_composite.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/a/a1/RadioheadO2211125_composite.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC BY 4.0",
+    "author": "Raph_PH",
+    "note": "Thom Yorke only (one panel of a 5-panel member composite); no usable group shot"
+  },
+  {
+    "name": "Arctic Monkeys",
+    "slug": "arctic-monkeys",
+    "file": "out/arctic-monkeys.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Alex_Turner_with_Arctic_Monkeys_at_Lollapalooza_2011.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/3/3d/Alex_Turner_with_Arctic_Monkeys_at_Lollapalooza_2011.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC BY 2.0",
+    "author": "Christhian Ferenc",
+    "note": "Alex Turner (frontman) only, on stage; group shots found were all tiny/distant"
+  },
+  {
+    "name": "Amy Winehouse",
+    "slug": "amy-winehouse",
+    "file": "out/amy-winehouse.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Amy_Winehouse_f4962007_crop.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/c/cf/Amy_Winehouse_f4962007_crop.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC BY-SA 2.0 fr",
+    "author": "Rama",
+    "note": "Live, singing, profile"
+  },
+  {
+    "name": "Taylor Swift",
+    "slug": "taylor-swift",
+    "file": "out/taylor-swift.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Taylor_Swift_at_the_2023_MTV_Video_Music_Awards_(3).png",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/b/b1/Taylor_Swift_at_the_2023_MTV_Video_Music_Awards_%283%29.png?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC BY 3.0",
+    "author": "iHeartRadioCA",
+    "note": ""
+  },
+  {
+    "name": "Buena Vista Social Club",
+    "slug": "buena-vista-social-club",
+    "file": "out/buena-vista-social-club.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:FIL_2012_-_Orquesta_Buena_Vista_Social_Club_2.JPG",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/2/21/FIL_2012_-_Orquesta_Buena_Vista_Social_Club_2.JPG?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC BY-SA 3.0",
+    "author": "XIIIfromTOKYO",
+    "note": "Orquesta Buena Vista Social Club (2012 touring successor ensemble), 3 members on stage"
+  },
+  {
+    "name": "Miles Davis",
+    "slug": "miles-davis",
+    "file": "out/miles-davis.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Miles_Davis_by_Palumbo_cropped.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/2/24/Miles_Davis_by_Palumbo_cropped.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC BY-SA 2.0",
+    "author": "Tom Palumbo from New York City, USA",
+    "note": ""
+  },
+  {
+    "name": "John Coltrane",
+    "slug": "john-coltrane",
+    "file": "out/john-coltrane.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:John_Coltrane_1963_cropped_ver2.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/1/14/John_Coltrane_1963_cropped_ver2.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC0",
+    "author": "Gelderen, Hugo van / Anefo",
+    "note": ""
+  },
+  {
+    "name": "Herbie Hancock",
+    "slug": "herbie-hancock",
+    "file": "out/herbie-hancock.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Herbie_Hancock_2023.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/6/6d/Herbie_Hancock_2023.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=original",
+    "license": "CC0",
+    "author": "Library of Congress Life",
+    "note": "Small part of an award medal visible at top-left corner"
+  }
+]

@@ -1,0 +1,142 @@
+[
+  {
+    "name": "Bossa Nova",
+    "slug": "genre-bossa-nova",
+    "file": "out/genre-bossa-nova.webp",
+    "source_page": "https://www.pexels.com/photo/1995803/",
+    "image_url": "https://images.pexels.com/photos/1995803/pexels-photo-1995803.jpeg",
+    "license": "Pexels License",
+    "author": "Gustavo Borges",
+    "note": "Nylon-string classical guitar on a warm wooden floor; crop of lower part of portrait photo."
+  },
+  {
+    "name": "Rock",
+    "slug": "genre-rock",
+    "file": "out/genre-rock.webp",
+    "source_page": "https://www.pexels.com/photo/19452358/",
+    "image_url": "https://images.pexels.com/photos/19452358/pexels-photo-19452358.jpeg",
+    "license": "Pexels License",
+    "author": "Kelly (Pexels @kelly)",
+    "note": "Drum kit on a stage under blue stage lights, overhead view; no electric guitar/amp in crop."
+  },
+  {
+    "name": "Progressive Rock",
+    "slug": "genre-progressive-rock",
+    "file": "out/genre-progressive-rock.webp",
+    "source_page": "https://www.pexels.com/photo/13354479/",
+    "image_url": "https://images.pexels.com/photos/13354479/pexels-photo-13354479.jpeg",
+    "license": "Pexels License",
+    "author": "Ernest Yakobchuk",
+    "note": "Analog synth panel with knobs, warm shallow depth of field."
+  },
+  {
+    "name": "Latin",
+    "slug": "genre-latin",
+    "file": "out/genre-latin.webp",
+    "source_page": "https://www.pexels.com/photo/31177554/",
+    "image_url": "https://images.pexels.com/photos/31177554/pexels-photo-31177554.jpeg",
+    "license": "Pexels License",
+    "author": "wr heustis",
+    "note": "Conga and a hide-topped drum, warm wood; small manufacturer emblem on the conga, illegible at pad size."
+  },
+  {
+    "name": "Jazz",
+    "slug": "genre-jazz",
+    "file": "out/genre-jazz.webp",
+    "source_page": "https://www.pexels.com/photo/9418648/",
+    "image_url": "https://images.pexels.com/photos/9418648/pexels-photo-9418648.jpeg",
+    "license": "Pexels License",
+    "author": "cottonbro studio",
+    "note": "Saxophonist (unidentified, not a famous artist) in a dim warm club."
+  },
+  {
+    "name": "Blues",
+    "slug": "genre-blues",
+    "file": "out/genre-blues.webp",
+    "source_page": "https://www.pexels.com/photo/31158956/",
+    "image_url": "https://images.pexels.com/photos/31158956/pexels-photo-31158956.jpeg",
+    "license": "Pexels License",
+    "author": "Caique Araujo",
+    "note": "Close-up of a worn sunburst Stratocaster-style guitar, pearl pickguard, worn edge; no legible text in crop. Not a juke-joint scene."
+  },
+  {
+    "name": "Funk",
+    "slug": "genre-funk",
+    "file": "out/genre-funk.webp",
+    "source_page": "https://www.pexels.com/photo/36219462/",
+    "image_url": "https://images.pexels.com/photos/36219462/pexels-photo-36219462.jpeg",
+    "license": "Pexels License",
+    "author": "Ryan Carignan",
+    "note": "Worn vintage-style bass guitar being played on a lit stage."
+  },
+  {
+    "name": "Neo-soul",
+    "slug": "genre-neo-soul",
+    "file": "out/genre-neo-soul.webp",
+    "source_page": "https://www.pexels.com/photo/20637789/",
+    "image_url": "https://images.pexels.com/photos/20637789/pexels-photo-20637789.jpeg",
+    "license": "Pexels License",
+    "author": "Jordan Vilas",
+    "note": "Rhodes-style electric piano keys, warm shallow focus; crop excludes the Rhodes badge so it reads as generic keys."
+  },
+  {
+    "name": "Pop",
+    "slug": "genre-pop",
+    "file": "out/genre-pop.webp",
+    "source_page": "https://www.pexels.com/photo/9001961/",
+    "image_url": "https://images.pexels.com/photos/9001961/pexels-photo-9001961.jpeg",
+    "license": "Pexels License",
+    "author": "Yan Krukau",
+    "note": "Two singers at a vintage microphone with colourful stage lights; unidentified models."
+  },
+  {
+    "name": "Reggae",
+    "slug": "genre-reggae",
+    "file": "out/genre-reggae.webp",
+    "source_page": "https://www.pexels.com/photo/20903613/",
+    "image_url": "https://images.pexels.com/photos/20903613/pexels-photo-20903613.jpeg",
+    "license": "Pexels License",
+    "author": "Boys in Bristol Photography",
+    "note": "Stacked sound-system speaker cabs with graffiti wall and crowd, outdoor."
+  },
+  {
+    "name": "Hip hop",
+    "slug": "genre-hip-hop",
+    "file": "out/genre-hip-hop.webp",
+    "source_page": "https://www.pexels.com/photo/8132544/",
+    "image_url": "https://images.pexels.com/photos/8132544/pexels-photo-8132544.jpeg",
+    "license": "Pexels License",
+    "author": "Anna Pou",
+    "note": "Tattooed hands on a sampler/MPC-style pad controller with lit pads; unidentified person, back-panel ports visible, no legible text."
+  },
+  {
+    "name": "Electronic",
+    "slug": "genre-electronic",
+    "file": "out/genre-electronic.webp",
+    "source_page": "https://www.pexels.com/photo/15262989/",
+    "image_url": "https://images.pexels.com/photos/15262989/pexels-photo-15262989.jpeg",
+    "license": "Pexels License",
+    "author": "Jake L. Davies",
+    "note": "DJ controller jog wheel with neon green/orange/magenta light; crop excludes the CUE/play button labels."
+  },
+  {
+    "name": "Soul",
+    "slug": "genre-soul",
+    "file": "out/genre-soul.webp",
+    "source_page": "https://www.pexels.com/photo/8107095/",
+    "image_url": "https://images.pexels.com/photos/8107095/pexels-photo-8107095.jpeg",
+    "license": "Pexels License",
+    "author": "MART PRODUCTION",
+    "note": "Hands on the valves of a gold trumpet, warm brass (horn section feel); unidentified player."
+  },
+  {
+    "name": "Metal",
+    "slug": "genre-metal",
+    "file": "out/genre-metal.webp",
+    "source_page": "https://www.pexels.com/photo/37937651/",
+    "image_url": "https://images.pexels.com/photos/37937651/pexels-photo-37937651.jpeg",
+    "license": "Pexels License",
+    "author": "Tin Stanton",
+    "note": "Heavy metal guitarist with V-shaped guitar under teal stage light, taken in Bristol; unidentified. Tiny headstock logo and shirt print are present but illegible at pad size."
+  }
+]
