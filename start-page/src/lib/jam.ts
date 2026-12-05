@@ -79,7 +79,32 @@ const MAX_TAGS = 10;
 
 export type Mode = "major" | "minor";
 export type SessionMode = "play" | "call";
-export type Bars = 2 | 4;
+export type Bars = 1 | 2 | 4;
+
+// Call and response is "trading": the call and the reply are each this many bars.
+export const TRADING: { bars: Bars; label: string; description: string }[] = [
+  { bars: 1, label: "Trading 1s", description: "Echoing short licks. Quick reactions, hardest to keep up with." },
+  { bars: 2, label: "Trading 2s", description: "Learning. Long enough to hear a phrase and answer it." },
+  { bars: 4, label: "Trading 4s", description: "Developing an idea. The classic jazz format." },
+];
+export const DEFAULT_BARS: Bars = 2;
+export const tradingOption = (bars: Bars) => TRADING.find(t => t.bars === bars)!;
+
+// Seconds one call (or one reply) lasts: bars of 4 beats at the tempo.
+export function phraseSeconds(bars: number, tempo: number): number {
+  return bars * 4 * 60 / tempo;
+}
+
+// The one-line explainer for the selected trading option, e.g.
+// "2 bars each way, 4.8 s each at 100 BPM. Learning. Long enough to hear a phrase and answer it."
+export function tradingNote(s: JamState): string {
+  return `${s.bars} ${s.bars === 1 ? "bar" : "bars"} each way, ${phraseSeconds(s.bars, s.tempo).toFixed(1)} s each at ${s.tempo} BPM. ${tradingOption(s.bars).description}`;
+}
+
+// Session sheet text, e.g. "Trading 2s (2 bars, 4.8 s each)".
+export function tradingSummary(s: JamState): string {
+  return `${tradingOption(s.bars).label} (${s.bars} ${s.bars === 1 ? "bar" : "bars"}, ${phraseSeconds(s.bars, s.tempo).toFixed(1)} s each)`;
+}
 
 // The /session page (and its metrics) know instruments by these ids.
 export const INSTRUMENT_IDS: Record<string, string> = {
@@ -110,7 +135,7 @@ export interface JamState {
 
 export const initialState: JamState = {
   instrument: null, artists: [], genres: [], autoGenres: {}, shownArtists: [...FEATURED], extraTags: {}, genresExpanded: false,
-  root: "C", mode: "major", sessionMode: "play", bars: 4, callInstrument: null, length: 5, transitions: 16, tempo: 100,
+  root: "C", mode: "major", sessionMode: "play", bars: DEFAULT_BARS, callInstrument: null, length: 5, transitions: 16, tempo: 100,
 };
 
 export function tagsFor(s: JamState, a: string): string[] {

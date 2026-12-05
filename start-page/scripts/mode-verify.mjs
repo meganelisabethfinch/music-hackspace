@@ -40,7 +40,10 @@ console.log("PLAY params:", JSON.stringify(Object.fromEntries(new URL(page.url()
 await page.getByRole("button", { name: "Call and response" }).click();
 await page.getByRole("button", { name: "Guitar", exact: true }).click();
 await page.getByRole("button", { name: "Oasis", exact: true }).click();
-await page.getByRole("button", { name: "2 bars" }).click();
+await page.getByRole("button", { name: "Trading 1s" }).click();
+await page.locator("#tempo").fill("120");
+console.log("explainer:", await page.getByText(/each way/).textContent());
+console.log("trading pressed:", await page.getByRole("button", { name: "Trading 1s" }).getAttribute("aria-pressed"), "| default check next page");
 await page.getByLabel("Call played by").selectOption("Saxophone");
 await page.waitForTimeout(500);
 console.log("call layout", JSON.stringify(await layout(page)));

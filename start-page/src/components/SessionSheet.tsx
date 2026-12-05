@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { band, buildPrompt, exchangesNote, resolvedCallInstrument, sectionsNote, startStatus, type JamState } from "../lib/jam";
+import { band, buildPrompt, exchangesNote, resolvedCallInstrument, sectionsNote, startStatus, tradingSummary, type JamState } from "../lib/jam";
 import { LitButton } from "./LitButton";
 
 function Row({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
@@ -56,7 +56,7 @@ export function SessionSheet({ state, onStart }: { state: JamState; onStart: () 
                 <Row label="Call">
                   {resolvedCallInstrument(state) ?? <span className="text-muted">Same as you</span>}
                 </Row>
-                <Row label="Phrase"><span className="font-mono">{state.bars} bars each</span></Row>
+                <Row label="Trading"><span className="font-mono text-[13px] leading-snug">{tradingSummary(state)}</span></Row>
               </motion.div>
             )}
           </AnimatePresence>
