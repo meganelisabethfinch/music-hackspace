@@ -83,27 +83,22 @@ export type Bars = 1 | 2 | 4;
 
 // Call and response is "trading": the call and the reply are each this many bars.
 export const TRADING: { bars: Bars; label: string; description: string }[] = [
-  { bars: 1, label: "Trading 1s", description: "Echoing short licks. Quick reactions, hardest to keep up with." },
-  { bars: 2, label: "Trading 2s", description: "Learning. Long enough to hear a phrase and answer it." },
-  { bars: 4, label: "Trading 4s", description: "Developing an idea. The classic jazz format." },
+  { bars: 1, label: "1 bar", description: "Echoing short licks. Quick reactions, hardest to keep up with." },
+  { bars: 2, label: "2 bars", description: "Learning. Long enough to hear a phrase and answer it." },
+  { bars: 4, label: "4 bars", description: "Developing an idea. The classic jazz format." },
 ];
 export const DEFAULT_BARS: Bars = 2;
 export const tradingOption = (bars: Bars) => TRADING.find(t => t.bars === bars)!;
 
-// Seconds one call (or one reply) lasts: bars of 4 beats at the tempo.
-export function phraseSeconds(bars: number, tempo: number): number {
-  return bars * 4 * 60 / tempo;
-}
-
 // The one-line explainer for the selected trading option, e.g.
-// "2 bars each way, 4.8 s each at 100 BPM. Learning. Long enough to hear a phrase and answer it."
+// "2 bars each way at 100 BPM. Learning. Long enough to hear a phrase and answer it."
 export function tradingNote(s: JamState): string {
-  return `${s.bars} ${s.bars === 1 ? "bar" : "bars"} each way, ${phraseSeconds(s.bars, s.tempo).toFixed(1)} s each at ${s.tempo} BPM. ${tradingOption(s.bars).description}`;
+  return `${tradingSummary(s)} at ${s.tempo} BPM. ${tradingOption(s.bars).description}`;
 }
 
-// Session sheet text, e.g. "Trading 2s (2 bars, 4.8 s each)".
+// Session sheet text, e.g. "2 bars each way".
 export function tradingSummary(s: JamState): string {
-  return `${tradingOption(s.bars).label} (${s.bars} ${s.bars === 1 ? "bar" : "bars"}, ${phraseSeconds(s.bars, s.tempo).toFixed(1)} s each)`;
+  return `${tradingOption(s.bars).label} each way`;
 }
 
 // The /session page (and its metrics) know instruments by these ids.

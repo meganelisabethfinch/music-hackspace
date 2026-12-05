@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { initialState, reducer, sessionParams, buildPrompt, INSTRUMENTS, INSTRUMENT_IDS, exchanges, exchangesNote, TRADING, DEFAULT_BARS, phraseSeconds, tradingNote, tradingSummary, startStatus, type Action, type JamState } from "../src/lib/jam";
+import { initialState, reducer, sessionParams, buildPrompt, INSTRUMENTS, INSTRUMENT_IDS, exchanges, exchangesNote, TRADING, DEFAULT_BARS, tradingNote, tradingSummary, startStatus, type Action, type JamState } from "../src/lib/jam";
 
 const run = (...actions: Action[]): JamState => actions.reduce(reducer, initialState);
 // What the browser sees after navigating: the query string parsed back.
@@ -75,15 +75,15 @@ describe("session mode", () => {
     expect(sp.has("call_instrument")).toBe(false);
   });
 
-  it("call mode: mode=call and bars (Trading 2s default), instrument is the player's, no call_instrument", () => {
+  it("call mode: mode=call and bars (2 bars default), instrument is the player's, no call_instrument", () => {
     const sp = sessionParams(run(...base, { type: "sessionMode", value: "call" }));
     expect(sp.get("mode")).toBe("call");
-    expect(sp.get("bars")).toBe("2");   // Trading 2s is the default
+    expect(sp.get("bars")).toBe("2");   // 2 bars is the default
     expect(sp.get("instrument")).toBe("guitar");
     expect(sp.has("call_instrument")).toBe(false);
   });
 
-  it("call mode with Trading 1s sends bars=1", () => {
+  it("call mode with 1 bar sends bars=1", () => {
     const sp = sessionParams(run(...base, { type: "sessionMode", value: "call" }, { type: "bars", value: 1 }));
     expect(Object.fromEntries(sp)).toMatchObject({ mode: "call", bars: "1", instrument: "guitar" });
   });
@@ -124,27 +124,23 @@ describe("exchanges", () => {
 });
 
 describe("trading options", () => {
-  it("options table: 1s, 2s, 4s with the spec descriptions; default is Trading 2s", () => {
-    expect(TRADING.map(t => [t.bars, t.label])).toEqual([[1, "Trading 1s"], [2, "Trading 2s"], [4, "Trading 4s"]]);
+  it("options table: 1/2/4 bars with the spec descriptions; default is 2 bars", () => {
+    expect(TRADING.map(t => [t.bars, t.label])).toEqual([[1, "1 bar"], [2, "2 bars"], [4, "4 bars"]]);
     expect(TRADING[0].description).toBe("Echoing short licks. Quick reactions, hardest to keep up with.");
     expect(TRADING[1].description).toBe("Learning. Long enough to hear a phrase and answer it.");
     expect(TRADING[2].description).toBe("Developing an idea. The classic jazz format.");
     expect(DEFAULT_BARS).toBe(2);
     expect(initialState.bars).toBe(2);
   });
-  it("phraseSeconds at 100 BPM: 1/2/4 bars -> 2.4/4.8/9.6 s", () => {
-    expect([1, 2, 4].map(b => phraseSeconds(b, 100))).toEqual([2.4, 4.8, 9.6].map(x => expect.closeTo(x, 10)));
-    expect(phraseSeconds(1, 120)).toBe(2);
-  });
   it("explainer text follows bars and tempo, singular for 1 bar", () => {
     const at = (bars: 1 | 2 | 4, tempo: number) => run({ type: "bars", value: bars }, { type: "tempo", value: tempo });
-    expect(tradingNote(at(2, 100))).toBe("2 bars each way, 4.8 s each at 100 BPM. Learning. Long enough to hear a phrase and answer it.");
-    expect(tradingNote(at(1, 120))).toBe("1 bar each way, 2.0 s each at 120 BPM. Echoing short licks. Quick reactions, hardest to keep up with.");
-    expect(tradingNote(at(4, 100))).toBe("4 bars each way, 9.6 s each at 100 BPM. Developing an idea. The classic jazz format.");
+    expect(tradingNote(at(2, 100))).toBe("2 bars each way at 100 BPM. Learning. Long enough to hear a phrase and answer it.");
+    expect(tradingNote(at(1, 120))).toBe("1 bar each way at 120 BPM. Echoing short licks. Quick reactions, hardest to keep up with.");
+    expect(tradingNote(at(4, 100))).toBe("4 bars each way at 100 BPM. Developing an idea. The classic jazz format.");
   });
   it("sheet summary", () => {
-    expect(tradingSummary(initialState)).toBe("Trading 2s (2 bars, 4.8 s each)");
-    expect(tradingSummary(run({ type: "bars", value: 1 }))).toBe("Trading 1s (1 bar, 2.4 s each)");
+    expect(tradingSummary(initialState)).toBe("2 bars each way");
+    expect(tradingSummary(run({ type: "bars", value: 1 }))).toBe("1 bar each way");
   });
   it("exchanges for 5 min, 100 BPM, 1 bar: exchange 4.8 s, 300 / 4.8 = 62.5 -> 63", () => {
     expect(exchanges(run({ type: "bars", value: 1 }))).toBe(63);
