@@ -1,6 +1,10 @@
 flask>=3.0
 python-dotenv>=1.0
 requests>=2.31
+numpy
+soundfile
+sounddevice   # audio input/output for services/metrics/demo.py
+matplotlib    # live plots in services/metrics/demo.py
 
 # Local stable-audio-3 checkout (for the "local" backend), installed in editable mode.
 # Set STABLE_AUDIO_PATH to the repo's location before installing (see README).
