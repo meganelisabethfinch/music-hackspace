@@ -202,6 +202,18 @@ How it is made (`services/loops/generate.py`):
 
 The **Finish** button goes to `/complete` with the same settings (`/complete?file=...&key=...&tempo=...`).
 
+## My sessions
+
+`/session` has a **Save** button: it keeps the session's backing track in `/my-sessions` (linked from the top bar),
+to open again later. Saved: a copy of the audio, the track's structure (sections, transitions, call and "you"
+regions, whether it loops), its analysis as it was (key, per-section keys, chords, beats; whatever was on in the
+menu) and the START settings. Never the microphone: the page doesn't record it. Each is a folder
+`audio/saved/<id>/` (gitignored) with `session.json`. A saved session opens at `/session?saved=<id>` and uses its saved
+analysis (chords or beats that were off when it was saved are found then, and saved too).
+
+API: `POST /api/sessions` `{track, settings}` → `{id, title, url}`; `DELETE /api/sessions/<id>`;
+`GET /api/sessions/<id>/harmony` and `/beats` (as `/api/harmony` and `/api/beats`).
+
 ## Complete page
 
 `/complete` sums up the session: the summary across the top (how you played, per metric), who you sounded like

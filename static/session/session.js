@@ -19,6 +19,7 @@ class Timeline {
     this.period = null;     // a looping track's length (s): waveform and regions repeat, so time runs on endlessly
     this.structure = { sections: [], transitions: [] };  // a multi-section track: [{ start, end }], in order
     this.beats = [];        // [{ time, beat }], beat 1 = a bar line, in time order
+    this.turns = [];        // call and response: [{ start, end, kind: "call" | "you" }]
     this.onSeek = () => {};
     this.colors = {
       past: css("--color-accent"), future: css("--color-line-strong"), ink: css("--color-ink"),
@@ -34,6 +35,7 @@ class Timeline {
   setPeriod(period) { this.period = period || null; }
   setStructure(sections = [], transitions = []) { this.structure = { sections, transitions }; }
   setBeats(beats) { this.beats = beats || []; }
+  setTurns(turns) { this.turns = turns || []; }
   setTime(time) { this.time = time; this.draw(); }
 
   get pxPerSecond() { return this.width / this.secondsVisible; }
@@ -109,6 +111,28 @@ class Timeline {
     }));
   }
 
+  // Call and response: a lane along the top with grey "Listen" blocks for the calls and orange "Your turn" blocks.
+  drawTurns(offsets, y, lane) {
+    const { ctx, width: w, colors } = this;
+    for (const offset of offsets) {
+      for (const turn of this.turns) {
+        const x0 = this.xAt(turn.start + offset), x1 = this.xAt(turn.end + offset);
+        if (x1 < 0 || x0 > w) continue;
+        const you = turn.kind === "you";
+        ctx.fillStyle = you ? colors.past : colors.raised;
+        ctx.globalAlpha = you ? 0.9 : 1;
+        ctx.fillRect(x0 + 1, y + 3, x1 - x0 - 2, lane - 5);
+        ctx.globalAlpha = 1;
+        ctx.save();
+        ctx.beginPath(); ctx.rect(x0, y, x1 - x0, lane); ctx.clip();
+        ctx.fillStyle = you ? css("--color-accent-ink") : colors.muted;
+        ctx.font = `${you ? 700 : 600} 12px ${css("--font-sans")}`;
+        ctx.fillText(you ? "YOUR TURN" : "Listen", Math.max(x0, 0) + 8, y + 17);
+        ctx.restore();
+      }
+    }
+  }
+
   // Beats: a faint line through the waveform at each bar line, and a tick at the bottom of the waveform for every
   // beat (taller on bar lines). Only the beats in view are drawn.
   drawBeats(offsets, top, bottom) {
@@ -150,8 +174,9 @@ class Timeline {
     const { ctx, width: w, height: h, colors } = this;
     if (!w) return;
     ctx.clearRect(0, 0, w, h);
-    const top = this.sections.length ? 26 : 0;                    // room for the chord labels
-    const strip = this.structure.sections.length > 1 ? 20 : 0;     // room for the section strip
+    const lane = this.turns.length ? 24 : 0;                        // call / your-turn lane, at the very top
+    const top = lane + (this.sections.length ? 26 : 0);             // then room for the chord labels
+    const strip = this.structure.sections.length > 1 ? 20 : 0;     // the section strip, at the bottom
     const bottom = h - 24 - strip;                                  // the waveform sits between top and bottom
     const mid = top + (bottom - top) / 2;
 
@@ -169,18 +194,19 @@ class Timeline {
       const s = { ...region, start: region.start + offset, end: region.end + offset };
       const x0 = this.xAt(s.start), x1 = this.xAt(s.end);
       if (x1 < 0 || x0 > w) return;
-      if (i % 2 === 0) { ctx.fillStyle = colors.band; ctx.fillRect(x0, 0, x1 - x0, bottom); }
+      if (i % 2 === 0) { ctx.fillStyle = colors.band; ctx.fillRect(x0, lane, x1 - x0, bottom - lane); }
       ctx.fillStyle = colors.line;
-      ctx.fillRect(x0, 0, 1, bottom);
+      ctx.fillRect(x0, lane, 1, bottom - lane);
       ctx.save();
       ctx.beginPath(); ctx.rect(x0, 0, x1 - x0, h); ctx.clip();
       const tx = Math.max(x0, 0) + 6;
       ctx.fillStyle = colors.ink;
       ctx.font = `600 13px ${css("--font-sans")}`;
-      ctx.fillText(s.label, tx, 18);
+      ctx.fillText(s.label, tx, lane + 18);
       ctx.restore();
     }));
     if (strip) this.drawStructure(offsets, bottom, strip);
+    if (lane) this.drawTurns(offsets, 0, lane);
     if (this.beats.length) this.drawBeats(offsets, top, bottom);
     ctx.font = `11px ${css("--font-mono")}`;
 
@@ -464,8 +490,8 @@ function playNewLoop() {
   swapTo(d.audioUrl, true);
   clearAnalysis();
   timeline.setStructure(d.section_regions, d.transition_regions);
-  timeline.setSections([...d.call_regions.map(r => ({ ...r, label: `call ${r.variation + 1}` })),
-                        ...d.gap_regions.map(r => ({ ...r, label: "you" }))]);
+  timeline.setTurns([...(d.call_regions ?? []).map(r => ({ ...r, kind: "call" })),
+                     ...(d.gap_regions ?? []).map(r => ({ ...r, kind: "you" }))].sort((a, b) => a.start - b.start));
   fetch(d.waveformUrl).then(r => r.json()).then(w => timeline.setWaveform(w));
   loadHarmony(d).then(() => analysis.beats && loadBeats(d));
   setNowPlaying(d);
@@ -496,6 +522,18 @@ function updateTransitionInfo() {
 
 // START's settings (mode=play|call): one seamless loop from /api/loops, played on repeat, with the call and
 // "you" bars marked on the timeline.
+// A loop (from /api/loops, or a saved one) plays on repeat, with its sections, transitions and call / "you"
+// regions on the timeline. Any of those may be absent (loops made before sections, plain tracks).
+function applyLoop(d) {
+  if (d.loop) {
+    audio.loop = true;
+    audio.addEventListener("loadedmetadata", () => timeline.setPeriod(audio.duration), { once: true });
+  }
+  timeline.setStructure(d.section_regions, d.transition_regions);
+  timeline.setTurns([...(d.call_regions ?? []).map(r => ({ ...r, kind: "call" })),
+                     ...(d.gap_regions ?? []).map(r => ({ ...r, kind: "you" }))].sort((a, b) => a.start - b.start));
+}
+
 async function loadLoop() {
   loading.show(config.loop.mode === "call" ? "Generating your loop and calls" : "Generating your loop",
                "The first loop also loads the model.");
@@ -509,11 +547,7 @@ async function loadLoop() {
     });
     const d = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(d.error || `request failed (${response.status})`);
-    audio.loop = true;
-    audio.addEventListener("loadedmetadata", () => timeline.setPeriod(audio.duration), { once: true });
-    timeline.setStructure(d.section_regions, d.transition_regions);  // absent in loops made before sections
-    timeline.setSections([...d.call_regions.map(r => ({ ...r, label: `call ${r.variation + 1}` })),
-                          ...d.gap_regions.map(r => ({ ...r, label: "you" }))]);
+    applyLoop({ ...d, loop: true });
     // describeLoop(d);  // debugging details about the loop; hidden for now
     currentLoop = d;
     setNowPlaying(d);
@@ -527,7 +561,10 @@ async function loadLoop() {
 }
 
 async function loadTrack() {
-  if (config.track) return config.track;
+  if (config.track) {
+    applyLoop(config.track);  // a saved session keeps its loop and structure
+    return config.track;
+  }
   if (config.loop) return loadLoop();
   const gen = config.generate;
   if (!gen) {
@@ -564,6 +601,7 @@ audio.preload = "auto";
 const timeline = new Timeline(document.getElementById("timeline"));
 const playButton = document.getElementById("play");
 const finishButton = document.getElementById("finish");
+const saveButton = document.getElementById("save");
 const clock = document.getElementById("clock");
 const micScope = new MicScope(document.getElementById("mic-scope"), document.getElementById("mic-scope-hint"));
 let track = null;
@@ -592,6 +630,7 @@ loadTrack().then(async t => {
       await run();
     }
     playButton.disabled = false;
+    saveButton.disabled = Boolean(t.saved);
   } catch (e) {
     showStatus(e.message, { error: true });
   } finally {
@@ -610,7 +649,7 @@ const harmonyEl = document.getElementById("harmony");
 // Chord estimation and beat tracking, as set in the site menu (templates/topbar.html). Turned off, the page doesn't
 // ask for them (and the server doesn't compute them) and the metronome is hidden; the menu's switches apply at once.
 const analysis = { ...config.analysis };
-let chordsShown = false;  // chord regions on the timeline (not a loop's call/"you" regions)
+let chordsShown = false;  // chord regions on the timeline
 window.addEventListener("analysis-settings", ({ detail: { name, on } }) => {
   analysis[name] = on;
   if (name === "chords") {
@@ -681,8 +720,7 @@ async function loadHarmony(t) {
     const h = await (await fetch(t.harmonyUrl + sectionRanges(t))).json();
     keyLine.whole = h.key;
     if (h.section_keys?.some(Boolean)) keyLine.keys = h.section_keys;
-    // A loop's call/"you" regions already mark the timeline; they take precedence over the chords.
-    if (h.chords && analysis.chords && !timeline.sections.length) {
+    if (h.chords && analysis.chords) {
       const chords = h.chords.filter(c => c.label !== "N");
       timeline.setSections(chords);
       timeline.draw();
@@ -717,6 +755,73 @@ const playhead = {
   },
 };
 audio.addEventListener("timeupdate", () => playhead.update());
+
+// ---------------------------------------------------------------------------------------------------------
+// Turn cue (call and response): while the track plays, the mic panel says whose turn it is. "Listen" during a
+// call; in the call's last bar a count-in to the player's turn, on the beats (or by seconds without beat
+// tracking); then "Your turn", the panel glowing, with a dot per beat of the turn that ticks off as it passes.
+// ---------------------------------------------------------------------------------------------------------
+const turnCue = {
+  el: document.getElementById("turn-cue"),
+  kicker: document.getElementById("turn-kicker"),
+  label: document.getElementById("turn-label"),
+  dots: document.getElementById("turn-beats"),
+  shown: null,
+  MAX_DOTS: 16,  // more than this and they would get too small to read in a narrow box
+  update() {
+    const turns = timeline.turns;
+    this.el.hidden = !turns.length;
+    if (!turns.length) return;
+    if (audio.paused) return this.render({ kind: "idle", kicker: "Call and response", text: "Press Play" });
+    const t = audio.currentTime;
+    const i = turns.findIndex(r => t >= r.start && t < r.end);
+    const turn = turns[i];
+    const beats = timeline.beats;
+    const beatsIn = (a, b) => beats.filter(x => x.time >= a - 0.02 && x.time < b - 0.02);
+    if (turn?.kind === "you") {
+      // Progress through the turn: a dot per beat; for long turns a dot per bar; for very long ones a bar.
+      const all = beatsIn(turn.start, turn.end);
+      let marks = all;
+      if (marks.length > this.MAX_DOTS) marks = all.filter((x, k) => k === 0 || x.beat === 1);  // bar starts
+      const state = { kind: "you", kicker: "Play now", text: "Your turn" };
+      if (marks.length > this.MAX_DOTS) state.progress = Math.round(100 * (t - turn.start) / (turn.end - turn.start));
+      else Object.assign(state, { dots: marks.length, done: marks.filter(x => x.time <= t).length });
+      return this.render(state);
+    }
+    // A call (or a stretch with no call, like a transition): count in when the player's turn is next.
+    const next = turns.slice(i + 1).find(r => r.start >= t) ?? turns[0];
+    const until = next.start >= t ? next.start : next.start + audio.duration;  // the next turn may be after the loop
+    if (next.kind === "you") {
+      const ahead = beatsIn(t, until);
+      const perBar = keyLine.meters[0]?.beats_per_bar ?? 4;
+      // Beats left including the one sounding now (so the last bar counts 4, 3, 2, 1 on its beats), or seconds.
+      const count = beats.length ? ahead.length + 1 : Math.ceil(until - t);
+      const inLastBar = beats.length ? count <= perBar : until - t <= 2;
+      if (inLastBar && count > 0) return this.render({ kind: "soon", kicker: "Your turn in", text: String(count) });
+    }
+    return this.render({ kind: "call", kicker: "The band plays the call", text: "Listen" });
+  },
+  render(state) {
+    const key = JSON.stringify(state);
+    if (key === this.shown) return;
+    const restart = state.kind === "soon" && this.shown !== null;  // replay the pop for each new number
+    this.shown = key;
+    this.el.dataset.turn = state.kind;
+    this.kicker.textContent = state.kicker;
+    this.label.textContent = state.text;
+    if (restart) { this.label.style.animation = "none"; void this.label.offsetWidth; this.label.style.animation = ""; }
+    if (state.progress !== undefined) {
+      const bar = document.createElement("b");
+      bar.style.setProperty("--done", `${state.progress}%`);
+      return this.dots.replaceChildren(bar);
+    }
+    this.dots.replaceChildren(...Array.from({ length: state.dots ?? 0 }, (_, k) => {
+      const dot = document.createElement("i");
+      if (k < state.done) dot.className = "done";
+      return dot;
+    }));
+  },
+};
 
 // ---------------------------------------------------------------------------------------------------------
 // Metronome: a click on every estimated beat, higher on beat 1 of each bar. Clicks are scheduled on the audio
@@ -801,6 +906,7 @@ function setMic(state) {
   micState = state;
   micEl.dataset.state = state;
   micEl.textContent = state === "listening" ? "Mic on" : "Mic off";
+  document.getElementById("mic-icon").classList.toggle("on", state === "listening");
 }
 
 let audioContext = null;
@@ -921,6 +1027,40 @@ audio.addEventListener("ended", () => {
   finishButton.classList.add("ready");  // at the end of a track the next step is the summary (a loop never ends)
 });
 
+// Save: keep the backing track and its analysis (key, chords, beats) in My sessions. The microphone is never
+// recorded, so nothing of it is saved. A saved session opened again is already saved.
+function markSaved(title) {
+  saveButton.textContent = "Saved";
+  saveButton.disabled = true;
+  saveButton.title = `Saved as “${title}” in My sessions`;
+}
+if (config.track?.saved) markSaved(config.track.title);
+saveButton.addEventListener("click", async () => {
+  if (!track) return;
+  saveButton.disabled = true;
+  saveButton.textContent = "Saving…";
+  const settings = Object.fromEntries([...new URLSearchParams(location.search)]
+    .filter(([k]) => !["take", "file", "saved"].includes(k)));
+  try {
+    const response = await fetch("/api/sessions", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ track, settings }),
+    });
+    const d = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(d.error || `request failed (${response.status})`);
+    markSaved(d.title);
+    const link = document.createElement("a");
+    link.href = d.url;
+    link.textContent = "My sessions";
+    statusEl.replaceChildren(`Saved as “${d.title}” in `, link, ".");
+    statusEl.classList.remove("error");
+    statusEl.hidden = false;
+  } catch (e) {
+    saveButton.textContent = "Save";
+    saveButton.disabled = false;
+    showStatus(`Could not save the session: ${e.message}`, { error: true });
+  }
+});
+
 // Finish: on to /complete with the session's settings as they are in the URL (file, key, tempo, artists, ...).
 finishButton.addEventListener("click", () => {
   audio.pause();
@@ -933,6 +1073,7 @@ finishButton.addEventListener("click", () => {
   playhead.update();
   timeline.setTime(playhead.time);
   updateKeyLine();
+  turnCue.update();
   // For a loop, the position within the loop (back to 0:00 at each repeat, like the ruler) and the loop's length.
   clock.textContent = `${formatTime(audio.currentTime)} / ${formatTime(audio.duration || 0)}`;
   requestAnimationFrame(frame);

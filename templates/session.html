@@ -16,10 +16,20 @@
     </dl>
     <p class="now-next" id="now-next" hidden></p>
   </section>
-  <header class="mic-scope">
-    <canvas id="mic-scope" aria-label="Live waveform of your microphone"></canvas>
-    <p class="mic-scope-hint" id="mic-scope-hint">Your microphone shows here once it is on. Press Play to start.</p>
-  </header>
+  {# Top row: the microphone's waveform (with its icon) and, in call-and-response sessions, whose turn it is #}
+  <div class="live-row">
+    <span class="mic-icon" id="mic-icon" title="Your microphone" aria-hidden="true">{% include "icons/microphone.svg" %}</span>
+    <header class="mic-scope">
+      <canvas id="mic-scope" aria-label="Live waveform of your microphone"></canvas>
+      <p class="mic-scope-hint" id="mic-scope-hint">Your microphone shows here once it is on. Press Play to start.</p>
+    </header>
+    {# Call and response: whose turn it is (static/session/session.js, turnCue); the mic waveform's height #}
+    <section class="turn" id="turn-cue" data-turn="idle" aria-live="polite" hidden>
+      <p class="turn-kicker" id="turn-kicker"></p>
+      <p class="turn-label" id="turn-label"></p>
+      <div class="turn-beats" id="turn-beats" aria-hidden="true"></div>
+    </section>
+  </div>
 
   <main class="player">
     <p class="harmony" id="harmony" aria-live="polite"></p>
@@ -37,6 +47,7 @@
     <div class="transport">
       <button id="play" class="play" aria-label="Play" disabled>Play</button>
       <span class="clock" id="clock">0:00 / 0:00</span>
+      <button id="save" class="finish" disabled title="Keep this backing track, with its chords and beats, in My sessions (your microphone is never recorded)">Save</button>
       <button id="finish" class="finish" disabled>Finish</button>
     </div>
     <p class="mic" id="mic" data-state="off">Mic off</p>
