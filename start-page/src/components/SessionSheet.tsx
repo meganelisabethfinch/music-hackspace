@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { band, buildPrompt, sectionsNote, startStatus, type JamState } from "../lib/jam";
+import { band, buildPrompt, exchangesNote, resolvedCallInstrument, sectionsNote, startStatus, type JamState } from "../lib/jam";
 import { LitButton } from "./LitButton";
 
 function Row({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
@@ -36,11 +36,13 @@ function Lines({ items, empty }: { items: string[]; empty: string }) {
 
 export function SessionSheet({ state, onStart }: { state: JamState; onStart: () => void }) {
   const { disabled, hint } = startStatus(state);
+  const call = state.sessionMode === "call";
   return (
     <aside aria-label="Session sheet" className="sticky top-6 flex max-h-[calc(100vh-3rem)] flex-col rounded-panel border border-line bg-panel shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-5">
         <h2 className="mb-1 text-base font-semibold">Session sheet</h2>
         <dl className="m-0">
+          <Row label="Mode">{state.sessionMode === "call" ? "Call and response" : "Play along"}</Row>
           <Row label="Instrument">
             <AnimatePresence initial={false} mode="wait">
               <motion.span key={state.instrument ?? "none"} className={`inline-block ${state.instrument ? "" : "text-muted"}`} {...ITEM}>
@@ -48,6 +50,16 @@ export function SessionSheet({ state, onStart }: { state: JamState; onStart: () 
               </motion.span>
             </AnimatePresence>
           </Row>
+          <AnimatePresence initial={false}>
+            {call && (
+              <motion.div key="call-rows" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} exit={{ opacity: 0 }} transition={{ duration: 0.14 }}>
+                <Row label="Call">
+                  {resolvedCallInstrument(state) ?? <span className="text-muted">Same as you</span>}
+                </Row>
+                <Row label="Phrase"><span className="font-mono">{state.bars} bars each</span></Row>
+              </motion.div>
+            )}
+          </AnimatePresence>
           <Row label="Band"><Lines items={band(state)} empty="" /></Row>
           <Row label="Genres"><Lines items={state.genres} empty="None chosen" /></Row>
           <Row label="Key" note="Checked after generating. Followed in about 6 of 10 tests.">
@@ -58,6 +70,7 @@ export function SessionSheet({ state, onStart }: { state: JamState; onStart: () 
           </Row>
           <Row label="Length"><span className="font-mono">{state.length} min</span></Row>
           <Row label="Sections"><span className="font-mono text-[13px] leading-snug">{sectionsNote(state)}</span></Row>
+          {call && <Row label="Exchanges"><span className="font-mono text-[13px] leading-snug">{exchangesNote(state)}</span></Row>}
         </dl>
         <details className="group border-t border-line py-3">
           <summary className="inline-flex h-9 cursor-pointer items-center rounded-control border border-line bg-panel-2 px-3.5 text-sm font-medium text-ink hover:border-line-strong">See the prompt</summary>

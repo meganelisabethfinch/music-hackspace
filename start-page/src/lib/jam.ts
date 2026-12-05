@@ -78,6 +78,14 @@ export const ROOTS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb"
 const MAX_TAGS = 10;
 
 export type Mode = "major" | "minor";
+export type SessionMode = "play" | "call";
+export type Bars = 2 | 4;
+
+// The /session page (and its metrics) know instruments by these ids.
+export const INSTRUMENT_IDS: Record<string, string> = {
+  Guitar: "guitar", Piano: "piano", Bass: "bass", Drums: "drums", Saxophone: "sax",
+  Trumpet: "trumpet", Voice: "voice", Violin: "violin", Flute: "flute",
+};
 export interface JamState {
   instrument: string | null;
   artists: string[];
@@ -90,6 +98,11 @@ export interface JamState {
   genresExpanded: boolean;
   root: string;
   mode: Mode;
+  // "play": a band plays and you improvise. "call": the AI plays a phrase, then leaves you the same number of bars.
+  sessionMode: SessionMode;
+  bars: Bars;
+  // Who plays the call. null follows the player's instrument.
+  callInstrument: string | null;
   length: number;
   transitions: number;
   tempo: number;
@@ -97,7 +110,7 @@ export interface JamState {
 
 export const initialState: JamState = {
   instrument: null, artists: [], genres: [], autoGenres: {}, shownArtists: [...FEATURED], extraTags: {}, genresExpanded: false,
-  root: "C", mode: "major", length: 5, transitions: 16, tempo: 100,
+  root: "C", mode: "major", sessionMode: "play", bars: 4, callInstrument: null, length: 5, transitions: 16, tempo: 100,
 };
 
 export function tagsFor(s: JamState, a: string): string[] {
@@ -188,6 +201,20 @@ export function sectionsNote(s: JamState): string {
     : "The same groove for the whole track.";
 }
 
+export function resolvedCallInstrument(s: JamState): string | null {
+  return s.callInstrument ?? s.instrument;
+}
+
+// One exchange is a call plus a reply: 2 * bars bars of 4 beats.
+export function exchanges(s: JamState): number {
+  const barSecs = 4 * 60 / s.tempo;
+  return Math.max(1, Math.round(s.length * 60 / (2 * s.bars * barSecs)));
+}
+
+export function exchangesNote(s: JamState): string {
+  return `About ${exchanges(s)} exchanges over ${s.length} min at ${s.tempo} BPM.`;
+}
+
 export function startStatus(s: JamState): { disabled: boolean; hint: string } {
   const missing: string[] = [];
   if (!s.instrument) missing.push("what you play");
@@ -240,19 +267,26 @@ export function curatedNotShown(s: JamState): string[] {
 }
 
 // Query string handed to /session when START is pressed. Lists are comma-joined; transitions is bars (0 = none);
-// duration is seconds and length is minutes.
+// duration is seconds and length is minutes; instrument ids are the session page's (sax, not Saxophone).
+// mode is always sent; bars and call_instrument only in call mode. The prompt is the same in both modes.
 export function sessionParams(s: JamState): URLSearchParams {
-  return new URLSearchParams({
+  const params = new URLSearchParams({
     prompt: buildPrompt(s),
     duration: String(s.length * 60),
-    instrument: s.instrument ?? "",
+    instrument: INSTRUMENT_IDS[s.instrument ?? ""] ?? "",
     artists: s.artists.join(","),
     genres: s.genres.join(","),
     key: `${s.root} ${s.mode}`,
     tempo: String(s.tempo),
     transitions: String(s.transitions),
     length: String(s.length),
+    mode: s.sessionMode,
   });
+  if (s.sessionMode === "call") {
+    params.set("bars", String(s.bars));
+    params.set("call_instrument", INSTRUMENT_IDS[resolvedCallInstrument(s) ?? ""] ?? "");
+  }
+  return params;
 }
 
 export type Action =
@@ -263,6 +297,9 @@ export type Action =
   | { type: "genresExpanded" }
   | { type: "root"; value: string }
   | { type: "mode"; value: Mode }
+  | { type: "sessionMode"; value: SessionMode }
+  | { type: "bars"; value: Bars }
+  | { type: "callInstrument"; name: string | null }
   | { type: "length"; value: number }
   | { type: "transitions"; value: number }
   | { type: "tempo"; value: number };
@@ -276,6 +313,9 @@ export function reducer(s: JamState, a: Action): JamState {
     case "genresExpanded": return { ...s, genresExpanded: !s.genresExpanded };
     case "root": return { ...s, root: a.value };
     case "mode": return { ...s, mode: a.value };
+    case "sessionMode": return { ...s, sessionMode: a.value };
+    case "bars": return { ...s, bars: a.value };
+    case "callInstrument": return { ...s, callInstrument: a.name };
     case "length": return { ...s, length: a.value };
     case "transitions": return { ...s, transitions: a.value };
     case "tempo": return { ...s, tempo: a.value };
