@@ -7,6 +7,7 @@ The end-to-end and WASABI tests are skipped when the data is missing (scripts/se
 """
 
 import io
+import re
 import sys
 from pathlib import Path
 
@@ -108,11 +109,78 @@ def test_start_page_key_is_parsed():
     assert parse_key("eb") == ("Eb", "major")
 
 
-def test_start_page_instrument_ids_are_known():
+# ---------- contract with the start page (start-page/src/lib/jam.ts) ----------
+# These read the start page's own source, so changing what it sends fails here, not silently in /api/analyse.
+
+JAM_TS = Path(__file__).resolve().parents[1] / "start-page" / "src" / "lib" / "jam.ts"
+
+
+def jam_ts() -> str:
+    if not JAM_TS.exists():
+        pytest.skip("start page source not found")
+    return JAM_TS.read_text()
+
+
+def ts_block(src: str, start: str) -> str:
+    """The text between the braces that follow `start`, e.g. an exported object or a function body."""
+    i = src.index("{", src.index(start))
+    depth = 0
+    for j in range(i, len(src)):
+        depth += {"{": 1, "}": -1}.get(src[j], 0)
+        if depth == 0:
+            return src[i + 1 : j]
+    raise AssertionError(f"unbalanced braces after {start!r}")
+
+
+def top_level_keys(block: str) -> list[str]:
+    """Keys of a TS object literal, ignoring nested objects: 'a: 1, "b c": { x: 2 }' -> ['a', 'b c']."""
+    flat, depth = "", 0
+    for ch in block:
+        depth += {"{": 1, "}": -1}.get(ch, 0)
+        flat += ch if depth == 0 and ch != "}" else ""
+    return [m.group(2) for m in re.finditer(r'(^|,)\s*"?([^",:{}]+?)"?\s*:', flat)]
+
+
+def test_contract_start_page_instruments_are_known():
     from services.improv.analyse import INSTRUMENTS
 
-    for i in ["guitar", "piano", "bass", "drums", "sax", "trumpet", "voice", "violin", "flute"]:  # INSTRUMENT_IDS
-        assert i in INSTRUMENTS, i
+    ids = re.findall(r':\s*"([^"]+)"', ts_block(jam_ts(), "export const INSTRUMENT_IDS"))
+    assert len(ids) >= 5, ids
+    unknown = [i for i in ids if i not in INSTRUMENTS]
+    assert not unknown, f"start page instrument ids not known to /api/analyse: {unknown} (add them to INSTRUMENTS)"
+
+
+def test_contract_start_page_key_and_list_formats():
+    from services.improv import parse_key
+    from services.improv.analyse import PITCH_CLASS
+    from services.improv.features import SCALES
+
+    src = jam_ts()
+    params = ts_block(src, "export function sessionParams")
+    assert re.search(r"key:\s*`\$\{s\.root\} \$\{s\.mode\}`", params), \
+        "the start page no longer sends key as `<root> <mode>`: update parse_key and the /api/analyse route"
+    for field in ("artists", "genres"):
+        assert re.search(rf'{field}:\s*(s\.{field}\.join\(","\)|JSON\.stringify\(s\.{field}\))', params), \
+            f"the start page no longer sends {field} comma-separated or as JSON: update _list_field in app.py"
+    for field in ("instrument", "tempo"):
+        assert re.search(rf"\b{field}:", params), f"the start page no longer sends {field}"
+    roots = re.findall(r'"([^"]+)"', src[src.index("export const ROOTS") :].split("\n", 1)[0])
+    modes = re.findall(r'"([^"]+)"', src[src.index("export type Mode") :].split("\n", 1)[0])
+    assert roots and modes
+    for r in roots:
+        for m in modes:
+            root, scale = parse_key(f"{r} {m}")
+            assert root in PITCH_CLASS and scale in SCALES, f"start page key {r} {m!r} not understood by /api/analyse"
+
+
+@needs_data
+def test_contract_start_page_genres_have_a_foil():
+    from services.improv.matching import graph_genre
+
+    genres = top_level_keys(ts_block(jam_ts(), "export const GENRES"))
+    assert len(genres) >= 5, genres
+    missing = [g for g in genres if not graph_genre({g.lower(): 1.0})]
+    assert not missing, f"start page genres with no Foil genre in WASABI: {missing} (see matching.graph_genre)"
 
 
 # ---------- WASABI matching ----------
@@ -125,9 +193,6 @@ def test_genre_mapping_to_graph_genres():
     assert graph_genre({"cool jazz": 1.0}) == "jazz"
     assert graph_genre({"blues rock": 1.0, "electric blues": 0.8}) == "blues rock"
     assert graph_genre({"metal": 1.0}) == "heavy metal"  # the graph only has metal subgenres
-    start_page = ["Bossa Nova", "Rock", "Progressive Rock", "Latin", "Jazz", "Blues", "Funk", "Neo-soul", "Pop",
-                  "Reggae", "Hip hop", "Electronic", "Soul", "Metal"]
-    assert all(graph_genre({g.lower(): 1.0}) for g in start_page)
 
 
 @needs_data

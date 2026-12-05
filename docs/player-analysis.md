@@ -22,9 +22,11 @@ The analysis has its own dependencies, so the rest of the app runs without them.
 ```bash
 pip install -r requirements-analysis.txt   # torch, Basic Pitch, CLAP (transformers), librosa, ...
 bash scripts/setup_analysis_data.sh        # WASABI data (~350 MB) into wasabi/, CLAP model into the HF cache
-pytest tests/test_analysis.py              # 17 tests, ~1 min
+pytest tests/test_analysis.py              # 19 tests, ~20 s
 ```
 
+- `tests/test_analysis.py` includes contract tests that read the start page's source (`start-page/src/lib/jam.ts`):
+  if it changes what it sends (instrument ids, the `key` format, the genre list), they fail with what to update here.
 - `wasabi/` is git-ignored. Set `WASABI_DIR` to keep the data somewhere else.
 - The setup script caches the CLAP model, so the app still works with `HF_HUB_OFFLINE=1` from `.env.example`.
 - Tested with Python 3.10 (the team's conda env) on an Apple Silicon Mac.
