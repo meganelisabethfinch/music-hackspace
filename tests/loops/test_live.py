@@ -59,3 +59,33 @@ def test_live_transition_inpaints_a_gap_between_the_loops(client, out_dir):
 @pytest.mark.parametrize("body,code", [({"from": "0123456789ab"}, 404), ({"from": "../x"}, 400), ({}, 400)])
 def test_live_transition_errors(client, body, code):
     assert client.post("/api/transitions", json=body).status_code == code
+
+
+def test_longest_silence():
+    from services.loops.live import longest_silence
+
+    sr = 1000
+    audio = np.full((2, 3 * sr), 0.5, np.float32)
+    audio[:, 1000:1700] = 0.001  # 0.7 s quiet
+    assert longest_silence(audio, sr, level=0.5) == pytest.approx(0.7)
+    assert longest_silence(np.full((2, sr), 0.5, np.float32), sr, level=0.5) == 0
+
+
+def test_live_transition_with_a_pause_is_regenerated(client):
+    first = client.post("/api/loops", json=BASE).get_json()
+    client.fake.calls.clear()
+    real, takes = client.fake.inpaint, []
+
+    def pause_first(audio, regions, prompt, seed, cfg=3.0):
+        out = real(audio, regions, prompt, seed, cfg)
+        if not takes:  # the first take stops for a second in the middle of the transition
+            (start, _), = regions
+            a = round((start + 1.0) * SR)
+            out[:, a:a + SR] = 0
+        takes.append(seed)
+        return out
+
+    client.fake.inpaint = pause_first
+    t = client.post("/api/transitions", json={"from": first["id"], "artists": "Oasis"}).get_json()["transition"]
+    assert len(takes) == 2 and takes[0] != takes[1]
+    assert t["timings"]["transition_attempts"] == 2 and not any("pause" in w for w in t["warnings"])

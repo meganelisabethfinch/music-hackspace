@@ -30,6 +30,9 @@ _LOOP_ID = re.compile(r"^[0-9a-f]{12}$")
 _STYLE_FIELDS = ("artists", "genres", "key", "tempo", "instrument")
 _PARAM_FIELDS = _STYLE_FIELDS + ("prompt", "mode", "bars", "variations", "seed")
 MAX_TRANSITION_BARS = 4
+TRANSITION_ATTEMPTS = 3
+MAX_SILENCE_SECONDS = 0.5  # a transition quieter than SILENCE_LEVEL for this long has a pause in it
+SILENCE_LEVEL = 0.05       # of the level of A and B around it
 TRANSITION_CFG = 2.0  # enough pull towards B's description to bring it in early; the audio still leads
 
 
@@ -101,6 +104,18 @@ def mix_scale(backing: np.ndarray, mix: np.ndarray, calls: List[Region], sr: int
     b, m = backing[:, :keep.size][:, keep], mix[:, :keep.size][:, keep]
     denom = float((b * b).sum())
     return float((b * m).sum() / denom) if denom > 0 else 1.0
+
+
+def longest_silence(audio: np.ndarray, sr: int, level: float, block_seconds: float = 0.1) -> float:
+    """Seconds of the longest run of blocks quieter than SILENCE_LEVEL x level."""
+    n = max(1, round(block_seconds * sr))
+    blocks = audio.shape[1] // n
+    rms = np.sqrt((audio[:, :blocks * n].reshape(audio.shape[0], blocks, n) ** 2).mean(axis=(0, 2)))
+    run = longest = 0
+    for quiet in rms < SILENCE_LEVEL * level:
+        run = run + 1 if quiet else 0
+        longest = max(longest, run)
+    return longest * block_seconds
 
 
 def transition_prompt(b) -> str:
@@ -191,9 +206,23 @@ def live_transition(data: dict, out_dir: Optional[Path] = None) -> LiveTransitio
     filler = old_backing[:, np.arange(n1 - gap, n1) % n1]
     window = np.concatenate([before, filler, after], axis=1)
     prompt = transition_prompt(new_spec)
-    out = backend.inpaint(window, [(context / sr, (context + gap) / sr)], prompt,
-                          new_spec.seed + 3, TRANSITION_CFG)
+    # The model sometimes writes a break (a drop: the music stops for a few seconds) into the transition.
+    # Regenerated with a new seed while it has one; the take with the shortest silence is kept.
+    level = float(np.sqrt(np.mean(np.concatenate([before, after], axis=1) ** 2)))
+    best = None
+    for attempt in range(TRANSITION_ATTEMPTS):
+        out = backend.inpaint(window, [(context / sr, (context + gap) / sr)], prompt,
+                              new_spec.seed + 3 + attempt * gen.SECTION_SEED_STEP, TRANSITION_CFG)
+        silent = longest_silence(out[:, context:context + gap], sr, level)
+        if best is None or silent < best[1]:
+            best = (out, silent)
+        if silent < MAX_SILENCE_SECONDS:
+            break
+    out, silent = best
+    if silent >= MAX_SILENCE_SECONDS:
+        warnings.append(f"The transition has a {silent:.1f} s pause (after {TRANSITION_ATTEMPTS} tries).")
     timings["transition"] = time.perf_counter() - t
+    timings["transition_attempts"] = attempt + 1
 
     # 3. The clip, in the mixes' level: the transition's level ramps from the old mix's to the new one's.
     old_calls = [Region(r["start"], r["end"], tuple(r["bars"])) for r in meta.get("calls", [])]
