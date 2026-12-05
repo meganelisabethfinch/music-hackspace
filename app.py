@@ -10,6 +10,7 @@ import numpy as np  # noqa: E402
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_from_directory, url_for  # noqa: E402
 from werkzeug.security import safe_join  # noqa: E402
 
+from services import loops  # noqa: E402
 from services import session as sessions  # noqa: E402
 from services import stable_audio  # noqa: E402
 
@@ -112,6 +113,23 @@ def generate():
         return jsonify(error=str(e)), 502
 
     return jsonify(url=url_for("static", filename=f"audio/{filename}"))
+
+
+@app.post("/api/loops")
+def create_loop():
+    """One seamless backing loop (plus a call layer in call mode) from the start page's sessionParams.
+    JSON: prompt, instrument, artists, genres, key, tempo, mode (play|call), bars (1|2|4), seed, backend."""
+    data = request.get_json(silent=True) or {}
+    try:
+        spec = loops.spec_from_params(data)
+        loop = loops.generate_loop(spec, preference=data.get("backend"))
+    except loops.LoopError as e:
+        return jsonify(error=str(e)), 400
+    except Exception as e:  # model or API failure
+        app.logger.exception("loop generation failed")
+        return jsonify(error=f"generation failed: {e}"), 502
+    static_url = lambda p: url_for("static", filename=os.path.relpath(p, app.static_folder))  # noqa: E731
+    return jsonify(loop.to_json(static_url))
 
 
 if __name__ == "__main__":
