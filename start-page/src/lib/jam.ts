@@ -78,6 +78,39 @@ export const ROOTS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb"
 const MAX_TAGS = 10;
 
 export type Mode = "major" | "minor";
+export type SessionMode = "play" | "call";
+export type Bars = 1 | 2 | 4;
+
+// Call and response is "trading": the call and the reply are each this many bars.
+export const TRADING: { bars: Bars; label: string; description: string }[] = [
+  { bars: 1, label: "Trading 1s", description: "Echoing short licks. Quick reactions, hardest to keep up with." },
+  { bars: 2, label: "Trading 2s", description: "Learning. Long enough to hear a phrase and answer it." },
+  { bars: 4, label: "Trading 4s", description: "Developing an idea. The classic jazz format." },
+];
+export const DEFAULT_BARS: Bars = 2;
+export const tradingOption = (bars: Bars) => TRADING.find(t => t.bars === bars)!;
+
+// Seconds one call (or one reply) lasts: bars of 4 beats at the tempo.
+export function phraseSeconds(bars: number, tempo: number): number {
+  return bars * 4 * 60 / tempo;
+}
+
+// The one-line explainer for the selected trading option, e.g.
+// "2 bars each way, 4.8 s each at 100 BPM. Learning. Long enough to hear a phrase and answer it."
+export function tradingNote(s: JamState): string {
+  return `${s.bars} ${s.bars === 1 ? "bar" : "bars"} each way, ${phraseSeconds(s.bars, s.tempo).toFixed(1)} s each at ${s.tempo} BPM. ${tradingOption(s.bars).description}`;
+}
+
+// Session sheet text, e.g. "Trading 2s (2 bars, 4.8 s each)".
+export function tradingSummary(s: JamState): string {
+  return `${tradingOption(s.bars).label} (${s.bars} ${s.bars === 1 ? "bar" : "bars"}, ${phraseSeconds(s.bars, s.tempo).toFixed(1)} s each)`;
+}
+
+// The /session page (and its metrics) know instruments by these ids.
+export const INSTRUMENT_IDS: Record<string, string> = {
+  Guitar: "guitar", Piano: "piano", Bass: "bass", Drums: "drums", Saxophone: "sax",
+  Trumpet: "trumpet", Voice: "voice", Violin: "violin", Flute: "flute",
+};
 export interface JamState {
   instrument: string | null;
   artists: string[];
@@ -90,6 +123,9 @@ export interface JamState {
   genresExpanded: boolean;
   root: string;
   mode: Mode;
+  // "play": a band plays and you improvise. "call": the AI plays a phrase, then leaves you the same number of bars.
+  sessionMode: SessionMode;
+  bars: Bars;
   length: number;
   transitions: number;
   tempo: number;
@@ -97,7 +133,7 @@ export interface JamState {
 
 export const initialState: JamState = {
   instrument: null, artists: [], genres: [], autoGenres: {}, shownArtists: [...FEATURED], extraTags: {}, genresExpanded: false,
-  root: "C", mode: "major", length: 5, transitions: 16, tempo: 100,
+  root: "C", mode: "major", sessionMode: "play", bars: DEFAULT_BARS, length: 5, transitions: 16, tempo: 100,
 };
 
 export function tagsFor(s: JamState, a: string): string[] {
@@ -188,6 +224,16 @@ export function sectionsNote(s: JamState): string {
     : "The same groove for the whole track.";
 }
 
+// One exchange is a call plus a reply: 2 * bars bars of 4 beats.
+export function exchanges(s: JamState): number {
+  const barSecs = 4 * 60 / s.tempo;
+  return Math.max(1, Math.round(s.length * 60 / (2 * s.bars * barSecs)));
+}
+
+export function exchangesNote(s: JamState): string {
+  return `About ${exchanges(s)} exchanges over ${s.length} min at ${s.tempo} BPM.`;
+}
+
 export function startStatus(s: JamState): { disabled: boolean; hint: string } {
   const missing: string[] = [];
   if (!s.instrument) missing.push("what you play");
@@ -240,19 +286,23 @@ export function curatedNotShown(s: JamState): string[] {
 }
 
 // Query string handed to /session when START is pressed. Lists are comma-joined; transitions is bars (0 = none);
-// duration is seconds and length is minutes.
+// duration is seconds and length is minutes; instrument ids are the session page's (sax, not Saxophone).
+// mode is always sent; bars only in call mode (the call is always played by the player's own instrument). The prompt is the same in both modes.
 export function sessionParams(s: JamState): URLSearchParams {
-  return new URLSearchParams({
+  const params = new URLSearchParams({
     prompt: buildPrompt(s),
     duration: String(s.length * 60),
-    instrument: s.instrument ?? "",
+    instrument: INSTRUMENT_IDS[s.instrument ?? ""] ?? "",
     artists: s.artists.join(","),
     genres: s.genres.join(","),
     key: `${s.root} ${s.mode}`,
     tempo: String(s.tempo),
     transitions: String(s.transitions),
     length: String(s.length),
+    mode: s.sessionMode,
   });
+  if (s.sessionMode === "call") params.set("bars", String(s.bars));
+  return params;
 }
 
 export type Action =
@@ -263,6 +313,8 @@ export type Action =
   | { type: "genresExpanded" }
   | { type: "root"; value: string }
   | { type: "mode"; value: Mode }
+  | { type: "sessionMode"; value: SessionMode }
+  | { type: "bars"; value: Bars }
   | { type: "length"; value: number }
   | { type: "transitions"; value: number }
   | { type: "tempo"; value: number };
@@ -276,6 +328,8 @@ export function reducer(s: JamState, a: Action): JamState {
     case "genresExpanded": return { ...s, genresExpanded: !s.genresExpanded };
     case "root": return { ...s, root: a.value };
     case "mode": return { ...s, mode: a.value };
+    case "sessionMode": return { ...s, sessionMode: a.value };
+    case "bars": return { ...s, bars: a.value };
     case "length": return { ...s, length: a.value };
     case "transitions": return { ...s, transitions: a.value };
     case "tempo": return { ...s, tempo: a.value };

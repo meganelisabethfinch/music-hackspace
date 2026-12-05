@@ -41,7 +41,7 @@ export function ArtistPicker({ state, onToggle, onPickSearched }: {
 
   return (
     <Section id="artist-h" title="In the style of">
-      <div className="grid grid-cols-[repeat(auto-fill,minmax(112px,1fr))] gap-3">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(100px,1fr))] gap-3">
         {state.shownArtists.map(a => (
           <Pad key={a} label={a} armed={state.artists.includes(a)} onClick={() => onToggle(a)} photo={artistPhoto(a)} eager={FEATURED.includes(a)} />
         ))}

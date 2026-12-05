@@ -1,6 +1,7 @@
 import { useReducer } from "react";
 import { MotionConfig } from "motion/react";
 import { initialState, reducer, sessionParams } from "./lib/jam";
+import { ModePicker } from "./components/ModePicker";
 import { InstrumentPicker } from "./components/InstrumentPicker";
 import { ArtistPicker } from "./components/ArtistPicker";
 import { GenrePicker } from "./components/GenrePicker";
@@ -15,13 +16,14 @@ export default function App() {
 
   return (
     <MotionConfig reducedMotion="user">
-      <div className="mx-auto max-w-[1320px] px-8 pb-8 pt-6">
+      <div className="mx-auto max-w-[1320px] px-8 pb-8 pt-5">
         <div className="grid grid-cols-[minmax(0,1fr)_400px] items-start gap-8">
           <main>
-            <header className="mb-5">
+            <header className="mb-4">
               <h1 className="m-0 text-3xl font-semibold tracking-tight">Start a jam session</h1>
               <p className="mt-1.5 text-[15px] text-muted">Pick who and what you want to play like, and we build a backing band around you. Exact parameters may change.</p>
             </header>
+            <ModePicker state={state} dispatch={dispatch} />
             <InstrumentPicker state={state} onPick={name => dispatch({ type: "instrument", name })} />
             <ArtistPicker
               state={state}

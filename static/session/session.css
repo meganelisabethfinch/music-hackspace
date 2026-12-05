@@ -58,6 +58,10 @@
   font-weight: 600;
   min-width: 96px;
 }
+.play:disabled { background: var(--color-raised); color: var(--color-muted); cursor: not-allowed; }
+.status { margin: 0; text-align: center; color: var(--color-muted); font-size: 14px; }
+.status.error { color: var(--color-ink); }
+.status a { color: var(--color-accent); }
 .clock { font-family: var(--font-mono); color: var(--color-muted); font-size: 14px; }
 
 /* Backing band mute buttons (disabled until muting is implemented) */

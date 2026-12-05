@@ -6,8 +6,8 @@ const SELECT = "h-9 rounded-control border border-line bg-raised px-3 text-sm te
 
 function Module({ label, labelId, htmlFor, readout, children }: { label: string; labelId?: string; htmlFor?: string; readout: string; children: ReactNode }) {
   return (
-    <div className="rounded-panel border border-line bg-panel p-3.5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
-      <div className="mb-2.5 flex items-baseline justify-between gap-3">
+    <div className="rounded-panel border border-line bg-panel p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+      <div className="mb-2 flex items-baseline justify-between gap-3">
         {htmlFor
           ? <label htmlFor={htmlFor} className="text-sm font-medium text-muted">{label}</label>
           : <span id={labelId} className="text-sm font-medium text-muted">{label}</span>}
@@ -29,7 +29,7 @@ export function Settings({ state, dispatch }: {
 }) {
   const fill = ((state.tempo - 60) / (180 - 60)) * 100;
   return (
-    <div className="grid grid-cols-2 gap-3 border-t border-line pt-4">
+    <div className="grid grid-cols-2 gap-3 border-t border-line pt-3">
       <Module label="Key signature" labelId="key-l" readout={`${state.root} ${state.mode}`}>
         <div role="group" aria-labelledby="key-l" className="flex items-center gap-2">
           <select id="root" aria-label="Key root" value={state.root} onChange={e => dispatch({ type: "root", value: e.target.value })} className={`${SELECT} w-24`}>
