@@ -31,6 +31,9 @@
   justify-content: center;
   gap: 16px;
 }
+/* Key and chord-analysis status, above the timeline (always one line tall, so nothing below moves) */
+.harmony { margin: 0 0 -8px; min-height: 18px; font-size: 13px; color: var(--color-muted); }
+.harmony strong { color: var(--color-ink); font-weight: 600; }
 .timeline {
   position: relative;
   background: var(--color-panel);

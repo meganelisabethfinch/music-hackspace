@@ -6,6 +6,11 @@ soundfile
 sounddevice   # audio input/output for services/metrics/demo.py
 matplotlib    # live plots in services/metrics/demo.py
 
+# Optional: key and chord estimation of the backing track (services/harmony.py). If either fails to install,
+# remove its line; the app then runs without what it provides (no chords on /session without madmom).
+essentia      # key, used when madmom is missing
+madmom @ git+https://github.com/CPJKU/madmom   # chords and key; the PyPI release (0.16.1) does not build on Python 3.10+
+
 # Local backend only: your stable-audio-3 checkout, installed in editable mode. Set STABLE_AUDIO_PATH first
 # (see README). Using only the API backend? Delete or comment out this line.
 -e ${STABLE_AUDIO_PATH}
