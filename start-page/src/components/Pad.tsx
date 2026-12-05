@@ -7,7 +7,7 @@ const BASE =
 
 // Photo layers: the image, a dimming layer (lifts on hover, gone when armed) and a bottom scrim that keeps the label
 // readable over any photo, light ones included.
-function PhotoBackdrop({ src, armed, eager }: { src: string; armed: boolean; eager: boolean }) {
+export function PhotoBackdrop({ src, armed, eager }: { src: string; armed: boolean; eager: boolean }) {
   return (
     <>
       <img

@@ -93,7 +93,31 @@ def loops_test():
 
 @app.route("/complete")
 def complete():
-    return render_template("complete.html")
+    """After /session: Finish brings the session's settings here, as they were in its URL (file, key, tempo,
+    artists, ...). The page is a React app in start-page/ (templates/complete.html is generated); it gets this
+    data as JSON. The session's results are placeholders on the page for now (start-page/src/complete/placeholder.ts)."""
+    args = request.args
+    instrument = args.get("instrument", "other").lower()
+
+    def split(name):
+        return [v for v in args.get(name, "").split(",") if v]
+
+    page = {
+        "session": {
+            "instrument": instrument,
+            "key": args.get("key"),
+            "tempo": args.get("tempo", type=float),
+            "artists": split("artists"),
+            "genres": split("genres"),
+            "mode": args.get("mode"),
+        },
+        "metrics": [{**m, **SESSION_METRICS[m["name"]]}
+                    for m in sessions.metric_descriptions(list(SESSION_METRICS), instrument=instrument)],
+        # The same settings again; with ?file= the session reuses its track instead of generating a new one.
+        "replayUrl": url_for("session_page", **args) if args.get("file") or args.get("prompt") else None,
+        "startUrl": url_for("start"),
+    }
+    return render_template("complete.html", page=page)
 
 
 @app.route("/media/<path:filename>")

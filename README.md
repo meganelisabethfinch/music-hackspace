@@ -82,9 +82,9 @@ python app.py
 Open http://localhost:5001 (it redirects to `/start`). Set `PORT` in `.env` to use another port; avoid
 5000 on macOS, where the AirPlay Receiver answers with 403.
 
-## Start page
+## Start and complete pages
 
-The `/start` page is a React app in `start-page/`, compiled to a single file in `templates/start.html` (generated, do not edit by hand). To regenerate it after changing `start-page/src`:
+The `/start` and `/complete` pages are React apps in `start-page/` (`src/` and `src/complete/`), each compiled to a single file: `templates/start.html` and `templates/complete.html` (generated, do not edit by hand). `npm run dev` serves both, `/complete.html` with example settings. To regenerate both after changing `start-page/src`:
 
 ```bash
 cd start-page && npm install && npm run build
@@ -104,7 +104,8 @@ tests/                    # pytest tests/test_analysis.py
 services/loops/           # POST /api/loops: backing loop + call-and-response layer
 tests/loops/              # python -m pytest tests (fake backend, no model needed)
 scripts/bench_loops.py    # timings + checks for /api/loops with the real backend
-templates/                # base.html + start/session/complete
+templates/                # base.html + session; start and complete are generated from start-page/
+start-page/               # React source of /start and /complete (npm run build)
 static/style.css
 ```
 
@@ -165,3 +166,18 @@ How it is made (`services/loops/generate.py`):
 - From START (the query has `mode=play|call`): shows "Generating your loop…", posts the settings to `/api/loops`, then plays the mix on repeat with the call / "you" regions on the timeline. The chord metrics use the backing stem.
 - `/session?prompt=...&duration=...` without `mode`: shows "Generating…", calls `/api/generate`, then plays one full-length track.
 - For testing without generating: `/session?file=<name>` plays any file you put in `audio/` (wav, flac or ogg).
+
+The **Finish** button goes to `/complete` with the same settings (`/complete?file=...&key=...&tempo=...`).
+
+## Complete page
+
+`/complete` sums up the session: the summary across the top (how you played, per metric), who you sounded like
+(left) and players to jam with next (right). Its settings line and its Play again / New session buttons are real;
+**every result on it is a placeholder for now**, marked "Sample data" on the page. The sample values live in one
+file, `start-page/src/complete/placeholder.ts`, in the shapes the real data will have:
+
+| On the page | Placeholder | Real source, once connected |
+|---|---|---|
+| How you played | `PLACEHOLDER_SUMMARY` | the session's metrics (`services/metrics`; `/session` does not send them for now) |
+| You sounded most like | `PLACEHOLDER_SOUNDS_LIKE` | `you_sound_like` from `POST /api/analyse` |
+| Players like you | `PLACEHOLDER_MATCHES`, `PLACEHOLDER_PERSONAS` | `matches` (mirror, stretch, foil) from `POST /api/analyse`; the players are invented until there is a player database |

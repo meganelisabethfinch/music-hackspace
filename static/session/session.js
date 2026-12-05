@@ -297,6 +297,7 @@ const audio = new Audio();
 audio.preload = "auto";
 const timeline = new Timeline(document.getElementById("timeline"));
 const playButton = document.getElementById("play");
+const finishButton = document.getElementById("finish");
 const clock = document.getElementById("clock");
 const micScope = new MicScope(document.getElementById("mic-scope"), document.getElementById("mic-scope-hint"));
 let track = null;
@@ -432,12 +433,24 @@ playButton.addEventListener("click", togglePlay);
 document.addEventListener("keydown", e => {
   if (e.code === "Space" && e.target === document.body) { e.preventDefault(); togglePlay(); }
 });
-audio.addEventListener("play", () => { playButton.textContent = "Pause"; playButton.ariaLabel = "Pause"; });
+audio.addEventListener("play", () => {
+  playButton.textContent = "Pause"; playButton.ariaLabel = "Pause";
+  finishButton.disabled = false;
+});
 audio.addEventListener("pause", () => {  // also fires when the track ends
   playButton.textContent = "Play"; playButton.ariaLabel = "Play";
   stopMicrophone();
 });
-audio.addEventListener("ended", stopMicrophone);
+audio.addEventListener("ended", () => {
+  stopMicrophone();
+  finishButton.classList.add("ready");  // at the end of a track the next step is the summary (a loop never ends)
+});
+
+// Finish: on to /complete with the session's settings as they are in the URL (file, key, tempo, artists, ...).
+finishButton.addEventListener("click", () => {
+  audio.pause();
+  location.href = `/complete${location.search}`;
+});
 
 (function frame(now) {
   micScope.update(now ?? performance.now());
