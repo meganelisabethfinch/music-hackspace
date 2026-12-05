@@ -260,3 +260,68 @@ def test_session_without_mode_keeps_full_length_generate(client):
 def test_session_without_settings_has_nothing_to_play(client):
     config = _session_config(client.get("/session"))
     assert config["loop"] is None and config["generate"] is None and config["track"] is None
+
+
+# ---------- Key check and key retries ----------
+
+from services.loops import checks  # noqa: E402
+
+from .conftest import in_key, off_key  # noqa: E402
+
+
+@pytest.mark.parametrize("text", ["E major", "A minor", "Bb major", "F# minor"])
+def test_check_key_in_and_off_key(text):
+    key = Key.parse(text)
+    good = checks.check_key(in_key(key, 3.0), SR, key)
+    bad = checks.check_key(off_key(key, 3.0), SR, key)
+    assert good.fit > 0.95 and good.in_key()
+    assert bad.fit < 0.2 and not bad.in_key()
+    noise = checks.key_fit(np.random.default_rng(0).standard_normal(SR * 3), SR, key)
+    assert 0.45 < noise < 0.7 and noise < checks.MIN_KEY_FIT  # no key at all scores about 7/12
+
+
+def test_off_key_call_is_regenerated_alone(out_dir):
+    spec = spec_from_params(call_params(2))
+    fake = FakeBackend(off_key_takes=1)  # the first phrase of the first pass comes out off key
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    passes = [c for c in fake.calls if c[0] == "inpaint"]
+    assert len(passes) == 2
+    assert len(passes[0][1]) == 2 and passes[1][1] == [passes[0][1][0]]  # only the off-key phrase again
+    assert passes[0][2] != passes[1][2]  # with a new seed
+    assert loop.check.call_attempts == 2 and loop.check.calls_in_key is True
+    assert all(f >= checks.MIN_KEY_FIT for f in loop.check.call_key_fits)
+    assert not any("off key" in w for w in loop.warnings)
+
+
+def test_call_still_off_key_after_retries_warns(out_dir):
+    spec = spec_from_params(call_params(2))
+    fake = FakeBackend(off_key_takes=100)
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    assert len([c for c in fake.calls if c[0] == "inpaint"]) == generate.CALL_ATTEMPTS
+    assert loop.check.calls_in_key is False
+    assert any("still off key" in w for w in loop.warnings)
+
+
+def test_off_key_backing_is_regenerated(out_dir):
+    spec = spec_from_params({**BASE, "mode": "play", "seed": 3})
+    fake = FakeBackend(off_key_backings=1)
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    seeds = [c[2] for c in fake.calls if c[0] == "text_to_audio"]
+    assert len(seeds) == 2 and seeds[0] != seeds[1]
+    assert loop.check.key_ok is True and loop.check.backing_attempts == 2
+
+
+def test_api_off_key_phrase_is_regenerated(out_dir):
+    spec = spec_from_params(call_params(2))
+    api = FakeBackend(name="api", max_regions=1, off_key_takes=1)
+    loop = generate_loop(spec, choose=lambda pref, w: api)
+    phrases = [c for c in api.calls[1:]]
+    assert len(phrases) == 3  # 2 phrases, then the off-key one again
+    assert loop.check.calls_in_key is True and loop.check.call_attempts == 2
+
+
+def test_route_reports_key_checks(client):
+    body = client.post("/api/loops", json=call_params(2)).get_json()
+    c = body["check"]
+    assert c["key_ok"] is True and c["key_fit"] > 0.9 and c["backing_attempts"] == 1
+    assert len(c["call_key_fits"]) == 2 and c["calls_in_key"] is True and c["call_attempts"] == 1

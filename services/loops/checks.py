@@ -1,5 +1,6 @@
 """Cheap checks on generated audio (numpy only): tempo near the target, key, and silent call gaps.
 Audio is mono float32 unless stated."""
+from dataclasses import dataclass
 from typing import Optional, Sequence
 
 import numpy as np
@@ -63,6 +64,47 @@ def detect_key(y: np.ndarray, sr: int) -> Key:
 def key_matches(found: Key, target: Key) -> bool:
     """Same key or its relative (same notes): a chroma profile can't tell those apart reliably."""
     return found in (target, target.relative())
+
+
+SCALES = {"major": (0, 2, 4, 5, 7, 9, 11), "minor": (0, 2, 3, 5, 7, 8, 10)}  # natural minor
+# Share of pitch energy on the scale's notes. Noise scores about 0.58 (7 of 12 notes); measured on generated
+# call phrases, in-key ones scored 0.85-0.99 and audibly off-key ones 0.66-0.79.
+MIN_KEY_FIT = 0.8
+
+
+def scale_pitch_classes(key: Key) -> list:
+    return [(key.root + step) % 12 for step in SCALES[key.mode]]
+
+
+def key_fit(y: np.ndarray, sr: int, key: Key) -> float:
+    """Share (0-1) of the audio's pitch energy that falls on the notes of `key`'s scale.
+    Works on short or solo audio, where naming the key (detect_key) is unreliable."""
+    c = chroma(y, sr)
+    total = c.sum()
+    return float(c[scale_pitch_classes(key)].sum() / total) if total > 0 else 0.0
+
+
+@dataclass(frozen=True)
+class KeyCheck:
+    target: Key
+    found: Key       # best-matching key by profile (reliable on full mixes, not on short phrases)
+    matches: bool    # found is the target or its relative
+    fit: float       # key_fit against the target
+
+    def in_key(self, min_fit: float = MIN_KEY_FIT) -> bool:
+        """For full mixes use `matches`; for short or solo phrases use this."""
+        return self.fit >= min_fit
+
+    def to_json(self) -> dict:
+        return {"target": str(self.target), "found": str(self.found), "matches": self.matches,
+                "fit": round(self.fit, 3)}
+
+
+def check_key(y: np.ndarray, sr: int, key: Key) -> KeyCheck:
+    """One key check for any audio (mono or [channels, samples]): what key it sounds in and how well it fits `key`."""
+    y = y.mean(axis=0) if y.ndim == 2 else y
+    found = detect_key(y, sr)
+    return KeyCheck(key, found, key_matches(found, key), key_fit(y, sr, key))
 
 
 def rms(y: np.ndarray) -> float:

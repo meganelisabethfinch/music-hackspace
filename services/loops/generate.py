@@ -25,6 +25,10 @@ BACKING_GAIN, CALL_GAIN, PEAK = 0.6, 1.0, 0.95
 FADE_SECONDS = 0.02
 BPM_TOLERANCE = 0.04  # within 4% of the target counts as on tempo
 GAP_RATIO_MAX = 0.1
+BACKING_ATTEMPTS = 2  # backing regenerated (new seed) if its key doesn't match
+CALL_ATTEMPTS = 4     # passes over the call phrases; each retry regenerates only the phrases that failed
+MIN_CALL_RMS = 0.04   # a call phrase quieter than this counts as missing
+SEED_STEP = 7919      # seed offset between attempts
 PLAY_BARS = 8
 
 _INSTRUMENT_ALIASES = {"saxophone": "sax", "vocal": "voice", "vocals": "voice", "keys": "piano", "drum": "drums"}
@@ -115,37 +119,80 @@ def _match_channels(audio: np.ndarray, channels: int) -> np.ndarray:
 
 # ---------- Steps ----------
 
-def generate_call_layer(spec: LoopSpec, backend: Backend, channels: int, prompt: str) -> np.ndarray:
-    """The call layer before gating, [channels, loop samples]."""
+def _phrase_score(y: np.ndarray, sr: int, key: Key) -> Tuple[bool, float]:
+    """(acceptable, key fit) for one call phrase; acceptable = in key and loud enough to hear.
+    Compares so that any acceptable take beats any unacceptable one, then the higher fit wins."""
+    y = _mono(y)
+    fit = checks.key_fit(y, sr, key)
+    return fit >= checks.MIN_KEY_FIT and checks.rms(y) >= MIN_CALL_RMS, fit
+
+
+def generate_call_layer(spec: LoopSpec, backend: Backend, channels: int,
+                        prompt: str) -> Tuple[np.ndarray, List[float], int, float]:
+    """The call layer, [channels, loop samples], built from the call regions only (gaps exactly silent), plus each
+    phrase's key fit, the passes used, and the worst gap leak seen (local: loudest gap RMS / mean call RMS in the
+    model's raw output; API: 0, phrases are placed). Off-key or silent phrases are regenerated with a new seed,
+    keeping the best take of each."""
     sr, n = backend.sample_rate, _samples(spec.seconds, backend.sample_rate)
     calls = spec.call.calls(spec.grid)
-    if backend.max_regions is None:
-        # Local: inpaint every call region at once on a silent source; unmasked gaps stay silent.
-        silent = np.zeros((channels, n), dtype=np.float32)
-        return backend.inpaint(silent, [(r.start, r.end) for r in calls], prompt, spec.seed + 1, CALL_CFG)
-    # API: inpaint is one region per request and costly, so make each call phrase on its own and place it.
+    spans = [(_samples(r.start, sr), min(n, _samples(r.end, sr))) for r in calls]
     layer = np.zeros((channels, n), dtype=np.float32)
-    for r in calls:
-        a, b = _samples(r.start, sr), min(n, _samples(r.end, sr))
-        phrase = backend.text_to_audio(prompt, r.end - r.start, spec.seed + 1 + r.variation, CALL_CFG)
-        phrase = _match_channels(phrase, channels)
-        layer[:, a:b] = phrase[:, :b - a]
-    return layer
+    best = [(False, -1.0)] * len(calls)  # (acceptable, fit) of the take kept for each phrase
+    todo = list(range(len(calls)))
+    attempt, leak = 0, 0.0
+    while todo and attempt < CALL_ATTEMPTS:
+        seed = spec.seed + 1 + attempt * SEED_STEP
+        if backend.max_regions is None:
+            # Local: inpaint every phrase still to do in one pass, on a silent source; unmasked audio stays silent.
+            out = backend.inpaint(np.zeros((channels, n), dtype=np.float32),
+                                  [(calls[i].start, calls[i].end) for i in todo], prompt, seed, CALL_CFG)
+            takes = {i: out[:, spans[i][0]:spans[i][1]] for i in todo}
+            leak = max(leak, checks.gap_ratio(_mono(out), sr, [calls[i] for i in todo], spec.call.gaps(spec.grid)))
+        else:
+            # API: inpaint is one region per request and costly, so make each phrase on its own and place it.
+            takes = {}
+            for i in todo:
+                r = calls[i]
+                phrase = _match_channels(backend.text_to_audio(prompt, r.end - r.start, seed + r.variation, CALL_CFG),
+                                         channels)
+                takes[i] = phrase[:, :spans[i][1] - spans[i][0]]
+        for i, take in takes.items():
+            score = _phrase_score(take, sr, spec.grid.key)
+            if score > best[i]:  # acceptable beats not, then higher fit
+                a, b = spans[i]
+                layer[:, a:a + take.shape[1]] = take
+                layer[:, a + take.shape[1]:b] = 0
+                best[i] = score
+        attempt += 1
+        todo = [i for i in todo if not best[i][0]]
+    return layer, [round(f, 3) for _, f in best], attempt, leak
 
 
-def check_loop(spec: LoopSpec, sr: int, backing: np.ndarray, raw_call: Optional[np.ndarray]) -> LoopCheck:
+def generate_backing(spec: LoopSpec, backend: Backend) -> Tuple[np.ndarray, "checks.KeyCheck", int]:
+    """The backing loop; regenerated with a new seed if it isn't in the asked key (keeps the best fit)."""
+    best = None
+    for attempt in range(BACKING_ATTEMPTS):
+        audio = backend.text_to_audio(spec.style.prompt, spec.seconds, spec.seed + attempt * SEED_STEP, BACKING_CFG)
+        key = checks.check_key(audio, backend.sample_rate, spec.grid.key)
+        if best is None or (key.matches, key.fit) > (best[1].matches, best[1].fit):
+            best = (audio, key, attempt + 1)
+        if key.matches:
+            break
+    return best[0], best[1], attempt + 1
+
+
+def check_loop(spec: LoopSpec, sr: int, backing: np.ndarray, gap_leak: Optional[float],
+               key: "checks.KeyCheck") -> LoopCheck:
     y = _mono(backing)
     target = spec.grid.bpm
     bpm = checks.detect_bpm(y, sr, target)
-    key = checks.detect_key(y, sr)
     check = LoopCheck(
         bpm_found=round(bpm, 1) if bpm else None,
         bpm_ok=abs(bpm - target) / target <= BPM_TOLERANCE if bpm else None,
-        key_found=str(key), key_ok=checks.key_matches(key, spec.grid.key),
+        key_found=str(key.found), key_ok=key.matches, key_fit=round(key.fit, 3),
     )
-    if raw_call is not None:
-        ratio = checks.gap_ratio(_mono(raw_call), sr, spec.call.calls(spec.grid), spec.call.gaps(spec.grid))
-        check.gap_ratio, check.gaps_ok = round(ratio, 4), ratio < GAP_RATIO_MAX
+    if gap_leak is not None:
+        check.gap_ratio, check.gaps_ok = round(gap_leak, 4), gap_leak < GAP_RATIO_MAX
     return check
 
 
@@ -154,9 +201,14 @@ def _warnings_for(check: LoopCheck, spec: LoopSpec) -> List[str]:
     if check.bpm_ok is False:
         out.append(f"Tempo check: found {check.bpm_found} BPM, asked for {spec.grid.bpm:g}.")
     if check.key_ok is False:
-        out.append(f"Key check: found {check.key_found}, asked for {spec.grid.key}.")
+        out.append(f"Key check: backing sounds like {check.key_found}, asked for {spec.grid.key} "
+                   f"(after {check.backing_attempts} tries).")
+    if check.calls_in_key is False:
+        off = [i + 1 for i, f in enumerate(check.call_key_fits) if f < checks.MIN_KEY_FIT]
+        out.append(f"Key check: call {', '.join(map(str, off))} still off key after {check.call_attempts} tries "
+                   f"(fits {check.call_key_fits}, need {checks.MIN_KEY_FIT}).")
     if check.gaps_ok is False:
-        out.append(f"Call gaps were not silent before gating (ratio {check.gap_ratio}); they have been zeroed.")
+        out.append(f"The model played into the call gaps (ratio {check.gap_ratio}); only the call regions are kept.")
     return out
 
 
@@ -173,19 +225,24 @@ def _render(spec: LoopSpec, backend: Backend, out_dir: Path, timings: dict) -> L
     prompts = {"backing": spec.style.prompt}
 
     t = time.perf_counter()
-    backing = backend.text_to_audio(spec.style.prompt, spec.seconds, spec.seed, BACKING_CFG)
+    backing, backing_key, backing_attempts = generate_backing(spec, backend)
     timings["backing"] = time.perf_counter() - t
 
-    raw_call = call = None
+    call = None
+    call_fits = call_attempts = leak = None
     if spec.call:
         prompts["call"] = call_prompt(spec.call, spec.grid)
         t = time.perf_counter()
-        raw_call = generate_call_layer(spec, backend, backing.shape[0], prompts["call"])
-        call = raw_call * call_envelope(raw_call.shape[1], sr, spec.call.calls(spec.grid))[None, :]
+        call, call_fits, call_attempts, leak = generate_call_layer(spec, backend, backing.shape[0], prompts["call"])
+        call = call * call_envelope(call.shape[1], sr, spec.call.calls(spec.grid))[None, :]  # 20 ms edge fades
         timings["call"] = time.perf_counter() - t
 
     t = time.perf_counter()
-    check = check_loop(spec, sr, backing, raw_call)
+    check = check_loop(spec, sr, backing, leak, backing_key)
+    check.backing_attempts = backing_attempts
+    if spec.call:
+        check.call_key_fits, check.call_attempts = call_fits, call_attempts
+        check.calls_in_key = all(f >= checks.MIN_KEY_FIT for f in call_fits)
     timings["checks"] = time.perf_counter() - t
 
     t = time.perf_counter()
