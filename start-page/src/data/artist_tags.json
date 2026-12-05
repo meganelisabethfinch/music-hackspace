@@ -1,0 +1,281 @@
+{
+ "Ed Sheeran": [
+  "folk"
+ ],
+ "Oasis": [
+  "pop rock",
+  "britpop",
+  "indie",
+  "alternative rock",
+  "indie rock",
+  "brit rock",
+  "90s",
+  "00s"
+ ],
+ "Frank Sinatra": [
+  "classic pop",
+  "swing",
+  "easy listening",
+  "lounge",
+  "big band",
+  "50s"
+ ],
+ "Coldplay": [
+  "alternative rock",
+  "britpop",
+  "indie",
+  "indie rock",
+  "piano",
+  "pop rock",
+  "00s"
+ ],
+ "Adele": [
+  "soul",
+  "indie",
+  "acoustic",
+  "adult contemporary",
+  "indie pop",
+  "00s"
+ ],
+ "Daft Punk": [
+  "house",
+  "electronic rock",
+  "electronica",
+  "dance",
+  "techno",
+  "electro",
+  "french house",
+  "00s",
+  "french touch"
+ ],
+ "Portishead": [
+  "trip hop",
+  "downtempo",
+  "electronica",
+  "indie",
+  "ambient"
+ ],
+ "Pink Floyd": [
+  "progressive rock",
+  "psychedelic rock",
+  "classic rock",
+  "psychedelic",
+  "progressive",
+  "space rock",
+  "art rock",
+  "prog rock",
+  "70s",
+  "60s"
+ ],
+ "Radiohead": [
+  "alternative rock",
+  "experimental rock",
+  "indie",
+  "britpop",
+  "indie rock",
+  "progressive rock",
+  "electronica",
+  "melancholy",
+  "90s"
+ ],
+ "Arctic Monkeys": [
+  "alternative rock",
+  "post-punk revival",
+  "indie rock",
+  "indie",
+  "britpop",
+  "post-punk",
+  "brit rock",
+  "garage rock",
+  "00s"
+ ],
+ "Amy Winehouse": [
+  "soul",
+  "neo-soul",
+  "funk",
+  "00s"
+ ],
+ "Taylor Swift": [
+  "country",
+  "country pop",
+  "acoustic",
+  "modern country",
+  "00s"
+ ],
+ "Buena Vista Social Club": [
+  "latin",
+  "latin jazz",
+  "folk",
+  "salsa",
+  "afro-cuban",
+  "90s",
+  "cuban"
+ ],
+ "Miles Davis": [
+  "cool jazz",
+  "bebop",
+  "instrumental",
+  "pure jazz",
+  "hard bop",
+  "bop",
+  "trumpet",
+  "jazz trumpet",
+  "50s"
+ ],
+ "John Coltrane": [
+  "hard bop",
+  "free jazz",
+  "bebop",
+  "cool jazz",
+  "instrumental",
+  "bop",
+  "avant-garde",
+  "saxophone",
+  "jazz saxophone",
+  "tenor sax",
+  "60s",
+  "50s"
+ ],
+ "Herbie Hancock": [
+  "jazz-funk",
+  "funk",
+  "jazz piano",
+  "jazz fusion",
+  "piano",
+  "instrumental",
+  "contemporary jazz",
+  "piano jazz",
+  "soul",
+  "acid jazz"
+ ],
+ "Bill Evans": [
+  "post-bop",
+  "modal jazz",
+  "jazz piano",
+  "piano",
+  "jazz trio",
+  "bebop",
+  "instrumental",
+  "trumpet",
+  "west coast"
+ ],
+ "Chet Baker": [
+  "west coast jazz",
+  "cool jazz",
+  "instrumental",
+  "smooth jazz",
+  "easy listening",
+  "classic jazz",
+  "trumpet",
+  "jazz trumpet",
+  "50s"
+ ],
+ "B.B. King": [
+  "soul",
+  "rhythm and blues",
+  "blues rock",
+  "classic blues",
+  "jazz-blues",
+  "electric blues",
+  "classic rock",
+  "swing",
+  "soul-blues",
+  "guitar"
+ ],
+ "Stevie Ray Vaughan": [
+  "blues rock",
+  "electric blues",
+  "classic rock",
+  "texas blues",
+  "instrumental",
+  "guitar",
+  "70s"
+ ],
+ "Muddy Waters": [
+  "delta blues",
+  "chicago blues",
+  "classic blues",
+  "electric blues",
+  "blues rock",
+  "blues guitar",
+  "guitar",
+  "harmonica",
+  "50s",
+  "60s"
+ ],
+ "James Brown": [
+  "rhythm and blues",
+  "funk",
+  "soul",
+  "old school soul",
+  "dance",
+  "60s",
+  "70s"
+ ],
+ "D'Angelo": [
+  "rhythm and blues",
+  "neo soul",
+  "soul",
+  "funk",
+  "jazzy soul",
+  "90s"
+ ],
+ "Erykah Badu": [
+  "neo soul",
+  "soul",
+  "funk",
+  "hip-hop"
+ ],
+ "Antonio Carlos Jobim": [
+  "brazilian",
+  "bossa",
+  "lounge",
+  "latin",
+  "latin jazz"
+ ],
+ "Jimi Hendrix": [
+  "psychedelic rock",
+  "blues rock",
+  "classic rock",
+  "psychedelic",
+  "hard rock",
+  "instrumental",
+  "soul",
+  "guitar",
+  "60s",
+  "70s"
+ ],
+ "John Mayer": [
+  "folk rock",
+  "pop rock",
+  "acoustic",
+  "acoustic rock",
+  "easy listening",
+  "soft rock",
+  "guitar",
+  "00s"
+ ],
+ "Pat Metheny": [
+  "post-bop",
+  "latin jazz"
+ ],
+ "Robert Glasper": [
+  "soul music",
+  "rhythm and blues"
+ ],
+ "Norah Jones": [
+  "blue-eyed soul",
+  "easy listening",
+  "piano",
+  "soul"
+ ],
+ "Santana": [
+  "latin rock",
+  "blues rock",
+  "latin",
+  "classic rock",
+  "instrumental",
+  "guitar",
+  "70s"
+ ]
+}

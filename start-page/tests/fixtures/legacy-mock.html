@@ -1,0 +1,393 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Start a jam session</title>
+<style>
+  :root {
+    --bg: #0e0d0c; --card: #171513; --card2: #1f1c19; --line: #2e2a26; --text: #f1ece4;
+    --muted: #a39b90; --accent: #e8a93b; --accent-ink: #1c1407; --teal: #5cc8b8;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: radial-gradient(1200px 600px at 10% -10%, #2a1f12 0%, var(--bg) 55%); color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; min-height: 100vh; }
+  .wrap { max-width: 1100px; margin: 0 auto; padding: 40px 24px 64px; }
+  header h1 { margin: 0; font-size: 34px; letter-spacing: .01em; }
+  header p { margin: 6px 0 0; color: var(--muted); }
+  .badge { display: inline-block; margin-left: 10px; font-size: 12px; color: var(--muted); border: 1px solid var(--line);
+    border-radius: 999px; padding: 2px 10px; vertical-align: middle; }
+  .panel { margin-top: 28px; background: var(--card); border: 1px solid var(--line); border-radius: 20px; padding: 32px; }
+  .row-label { font-size: 20px; margin: 0 0 16px; font-weight: 600; }
+  .row-label span { color: var(--accent); }
+  .section { margin-bottom: 36px; }
+  .play-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 32px; }
+  .play-row .lbl { color: var(--muted); margin-right: 6px; }
+  .chip { background: var(--card2); color: var(--text); border: 1px solid var(--line); border-radius: 999px; padding: 6px 14px;
+    font: inherit; font-size: 14px; cursor: pointer; }
+  .chip[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  .bubbles { display: flex; flex-wrap: wrap; gap: 22px; align-items: center; }
+  .bubble { width: 132px; height: 132px; border-radius: 50%; border: 2px solid var(--line); background: var(--card2);
+    color: var(--text); font: inherit; font-weight: 600; font-size: 15px; cursor: pointer; padding: 10px; line-height: 1.25;
+    transition: transform .15s, border-color .15s, background .15s; position: relative; }
+  .bubble:hover { transform: translateY(-2px); border-color: #4a433b; }
+  .bubble[aria-pressed="true"] { background: radial-gradient(circle at 35% 30%, #f4c46a, var(--accent)); color: var(--accent-ink);
+    border-color: var(--accent); box-shadow: 0 0 0 6px rgba(232,169,59,.15); }
+  .bubble.small { width: 104px; height: 104px; font-size: 14px; }
+  .bubble.more { border-style: dashed; color: var(--muted); font-weight: 500; }
+  .tags { margin-top: 14px; display: flex; flex-wrap: wrap; gap: 6px; min-height: 26px; }
+  .tag { font-size: 12px; border: 1px solid #5b4a7a; color: #cbb8ef; border-radius: 999px; padding: 2px 9px; }
+  .tag.off { text-decoration: line-through; opacity: .45; }
+  .hint { font-size: 13px; color: var(--muted); }
+  .search { display: none; margin-top: 16px; }
+  .search.open { display: block; }
+  .search input { width: 100%; max-width: 420px; background: var(--card2); border: 1px solid var(--line); color: var(--text);
+    border-radius: 12px; padding: 10px 14px; font: inherit; }
+  .search ul { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 8px; max-width: 760px; }
+  .fields { display: grid; grid-template-columns: 1fr 1fr; gap: 18px 28px; margin-top: 8px; }
+  .field { display: flex; align-items: center; gap: 16px; border: 1px solid var(--line); background: var(--card2);
+    border-radius: 14px; padding: 12px 16px; min-height: 64px; }
+  .field > label, .field > .flabel { width: 120px; flex: none; font-weight: 600; border-right: 1px solid var(--line); padding-right: 14px; }
+  .field .ctrl { flex: 1; display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  select { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 10px; padding: 8px 10px; font: inherit; }
+  input[type=range] { flex: 1; accent-color: var(--accent); min-width: 120px; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 999px; overflow: hidden; }
+  .seg button { background: transparent; color: var(--muted); border: 0; padding: 6px 12px; font: inherit; font-size: 14px; cursor: pointer; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  .sub { font-size: 12px; color: var(--muted); width: 100%; }
+  .bottom { display: flex; justify-content: space-between; align-items: flex-end; gap: 24px; margin-top: 32px; flex-wrap: wrap; }
+  details { flex: 1; min-width: 280px; }
+  summary { cursor: pointer; color: var(--muted); }
+  pre { white-space: pre-wrap; background: #0b0a09; border: 1px solid var(--line); border-radius: 12px; padding: 14px;
+    font: 13px/1.6 ui-monospace, Consolas, monospace; color: #e9e2d6; margin: 10px 0 0; }
+  .start { background: linear-gradient(180deg, #f2b94d, #d9952a); color: var(--accent-ink); border: 0; border-radius: 16px;
+    font: inherit; font-size: 20px; font-weight: 800; letter-spacing: .12em; padding: 20px 56px; cursor: pointer;
+    box-shadow: 0 10px 30px rgba(232,169,59,.25); }
+  .start:disabled { opacity: .35; cursor: not-allowed; box-shadow: none; }
+  .start-wrap { text-align: right; }
+  .start-wrap .hint { margin-top: 8px; }
+  .result { display: none; margin-top: 28px; border: 1px solid #6b5124; background: linear-gradient(180deg, #1e1810, var(--card));
+    border-radius: 20px; padding: 28px; }
+  .result.show { display: block; }
+  .result h2 { margin: 0 0 6px; font-size: 22px; }
+  .summary { display: grid; grid-template-columns: 140px 1fr; gap: 4px 12px; margin-top: 14px; font-size: 14px; }
+  .summary dt { color: var(--muted); }
+  .summary dd { margin: 0; }
+  :focus-visible { outline: 2px solid var(--teal); outline-offset: 3px; }
+  @media (max-width: 760px) {
+    .panel { padding: 20px; }
+    .fields { grid-template-columns: minmax(0, 1fr); }
+    .field { flex-direction: column; align-items: stretch; gap: 8px; }
+    .field > label, .field > .flabel { width: auto; border-right: 0; padding-right: 0; }
+    .bubble { width: 104px; height: 104px; font-size: 13px; }
+    .bubble.small { width: 88px; height: 88px; font-size: 12px; }
+    .start-wrap { width: 100%; }
+    .start { width: 100%; }
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>Start a jam session <span class="badge">Mock: no audio is generated</span></h1>
+    <p>Pick who and what you want to play like, and we build a backing band around you. Exact parameters may change.</p>
+  </header>
+
+  <main class="panel">
+    <div class="play-row" role="group" aria-label="What do you play?">
+      <span class="lbl">I play</span>
+      <div id="instruments" style="display:flex;flex-wrap:wrap;gap:8px"></div>
+    </div>
+
+    <section class="section" aria-labelledby="artist-h">
+      <p class="row-label" id="artist-h">I want to play in the style of... <span>[artist]</span></p>
+      <div class="bubbles" id="artists"></div>
+      <div class="search" id="artist-search">
+        <input id="artist-q" type="search" placeholder="Search artists" aria-label="Search artists">
+        <ul id="artist-list"></ul>
+      </div>
+      <div class="tags" id="artist-tags" aria-live="polite"></div>
+      <p class="hint">Pick several to blend them. Artist names never go into the prompt, only style tags from QMUL's WASABI similarity data.</p>
+    </section>
+
+    <section class="section" aria-labelledby="genre-h">
+      <p class="row-label" id="genre-h">I want to play in the genre of... <span>[genre]</span></p>
+      <div class="bubbles" id="genres"></div>
+      <p class="hint" id="genre-auto" aria-live="polite"></p>
+    </section>
+
+    <div class="fields">
+      <div class="field">
+        <span class="flabel" id="key-l">Key signature</span>
+        <div class="ctrl" role="group" aria-labelledby="key-l">
+          <select id="root" aria-label="Key root"></select>
+          <div class="seg" id="mode"><button type="button" data-v="major" aria-pressed="true">Major</button><button type="button" data-v="minor" aria-pressed="false">Minor</button></div>
+          <span class="sub">Followed in about 6 of 10 tests: the real build checks the key and shows it.</span>
+        </div>
+      </div>
+      <div class="field">
+        <label for="length">Length</label>
+        <div class="ctrl">
+          <select id="length"></select>
+          <span class="sub">Stable Audio 3 generates up to about 6 minutes.</span>
+        </div>
+      </div>
+      <div class="field">
+        <label for="transitions">Transitions</label>
+        <div class="ctrl">
+          <select id="transitions">
+            <option value="0">None (one steady groove)</option>
+            <option value="32">New section every 32 bars</option>
+            <option value="16" selected>New section every 16 bars</option>
+            <option value="8">New section every 8 bars</option>
+          </select>
+          <span class="sub" id="sections-note"></span>
+        </div>
+      </div>
+      <div class="field">
+        <label for="tempo">Tempo</label>
+        <div class="ctrl">
+          <input id="tempo" type="range" min="60" max="180" value="100">
+          <strong id="tempo-v">100 BPM</strong>
+          <span class="sub">Tempo followed in 8/8 test tracks.</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="bottom">
+      <details>
+        <summary>See the prompt</summary>
+        <pre id="prompt"></pre>
+      </details>
+      <div class="start-wrap">
+        <button class="start" id="start" type="button">START</button>
+        <div class="hint" id="start-hint"></div>
+      </div>
+    </div>
+  </main>
+
+  <section class="result" id="result" aria-live="polite">
+    <h2>Your jam session is ready to generate</h2>
+    <p class="hint">Mock: this is what would be sent to Stable Audio 3.</p>
+    <pre id="result-prompt"></pre>
+    <dl class="summary" id="result-summary"></dl>
+  </section>
+</div>
+
+<script>
+const ARTISTS = {"Ed Sheeran": ["folk"], "Oasis": ["pop rock", "britpop", "indie", "alternative rock", "indie rock", "brit rock", "90s", "00s"], "Frank Sinatra": ["classic pop", "swing", "easy listening", "lounge", "big band", "50s"], "Coldplay": ["alternative rock", "britpop", "indie", "indie rock", "piano", "pop rock", "00s"], "Adele": ["soul", "indie", "acoustic", "adult contemporary", "indie pop", "00s"], "Daft Punk": ["house", "electronic rock", "electronica", "dance", "techno", "electro", "french house", "00s", "french touch"], "Portishead": ["trip hop", "downtempo", "electronica", "indie", "ambient"], "Pink Floyd": ["progressive rock", "psychedelic rock", "classic rock", "psychedelic", "progressive", "space rock", "art rock", "prog rock", "70s", "60s"], "Radiohead": ["alternative rock", "experimental rock", "indie", "britpop", "indie rock", "progressive rock", "electronica", "melancholy", "90s"], "Arctic Monkeys": ["alternative rock", "post-punk revival", "indie rock", "indie", "britpop", "post-punk", "brit rock", "garage rock", "00s"], "Amy Winehouse": ["soul", "neo-soul", "funk", "00s"], "Taylor Swift": ["country", "country pop", "acoustic", "modern country", "00s"], "Buena Vista Social Club": ["latin", "latin jazz", "folk", "salsa", "afro-cuban", "90s", "cuban"], "Miles Davis": ["cool jazz", "bebop", "instrumental", "pure jazz", "hard bop", "bop", "trumpet", "jazz trumpet", "50s"], "John Coltrane": ["hard bop", "free jazz", "bebop", "cool jazz", "instrumental", "bop", "avant-garde", "saxophone", "jazz saxophone", "tenor sax", "60s", "50s"], "Herbie Hancock": ["jazz-funk", "funk", "jazz piano", "jazz fusion", "piano", "instrumental", "contemporary jazz", "piano jazz", "soul", "acid jazz"], "Bill Evans": ["post-bop", "modal jazz", "jazz piano", "piano", "jazz trio", "bebop", "instrumental", "trumpet", "west coast"], "Chet Baker": ["west coast jazz", "cool jazz", "instrumental", "smooth jazz", "easy listening", "classic jazz", "trumpet", "jazz trumpet", "50s"], "B.B. King": ["soul", "rhythm and blues", "blues rock", "classic blues", "jazz-blues", "electric blues", "classic rock", "swing", "soul-blues", "guitar"], "Stevie Ray Vaughan": ["blues rock", "electric blues", "classic rock", "texas blues", "instrumental", "guitar", "70s"], "Muddy Waters": ["delta blues", "chicago blues", "classic blues", "electric blues", "blues rock", "blues guitar", "guitar", "harmonica", "50s", "60s"], "James Brown": ["rhythm and blues", "funk", "soul", "old school soul", "dance", "60s", "70s"], "D'Angelo": ["rhythm and blues", "neo soul", "soul", "funk", "jazzy soul", "90s"], "Erykah Badu": ["neo soul", "soul", "funk", "hip-hop"], "Antonio Carlos Jobim": ["brazilian", "bossa", "lounge", "latin", "latin jazz"], "Jimi Hendrix": ["psychedelic rock", "blues rock", "classic rock", "psychedelic", "hard rock", "instrumental", "soul", "guitar", "60s", "70s"], "John Mayer": ["folk rock", "pop rock", "acoustic", "acoustic rock", "easy listening", "soft rock", "guitar", "00s"], "Pat Metheny": ["post-bop", "latin jazz"], "Robert Glasper": ["soul music", "rhythm and blues"], "Norah Jones": ["blue-eyed soul", "easy listening", "piano", "soul"], "Santana": ["latin rock", "blues rock", "latin", "classic rock", "instrumental", "guitar", "70s"]};
+const FEATURED = ["Ed Sheeran", "Oasis", "Frank Sinatra"];
+const GENRES = {
+  "Bossa Nova": { guitar: "nylon guitar comping", bass: "upright bass", drums: "light bossa percussion" },
+  "Rock": { guitar: "crunchy rhythm guitar", bass: "electric bass", drums: "driving drums" },
+  "Progressive Rock": { keys: "analog synth pads", guitar: "clean arpeggiated guitar", bass: "melodic electric bass", drums: "dynamic drums with odd-meter fills" },
+  "Latin": { keys: "piano montuno", guitar: "tres guitar", bass: "baby bass", drums: "congas and timbales" },
+  "Jazz": { keys: "comping piano chords", bass: "walking upright bass", drums: "brushed drums" },
+  "Blues": { keys: "Hammond organ comping", guitar: "shuffle rhythm guitar", bass: "electric bass", drums: "shuffle drums" },
+  "Funk": { keys: "clavinet", guitar: "muted rhythm guitar", bass: "slap bass", drums: "crisp tight drums" },
+  "Neo-soul": { keys: "Rhodes electric piano chords", bass: "deep bass", drums: "laid-back drums" },
+  "Pop": { keys: "piano chords", guitar: "acoustic guitar strumming", bass: "electric bass", drums: "pop drums" },
+  "Reggae": { keys: "organ bubble", guitar: "offbeat skank guitar", bass: "deep bass", drums: "one drop drums" },
+};
+const FEATURED_GENRES = ["Bossa Nova", "Rock", "Progressive Rock", "Latin"];
+// Artist tag keyword -> genre weight. Order = tie-break priority. A genre needs a score of 2+ to be suggested.
+const GENRE_RULES = [
+  ["Progressive Rock", [["prog", 3]]],
+  ["Jazz", [["big band", 2], ["jazz", 1], ["bop", 1], ["swing", 1], ["lounge", 1]]],
+  ["Blues", [["blues", 1]]],
+  ["Funk", [["funk", 2]]],
+  ["Neo-soul", [["neo soul", 3], ["neo-soul", 3], ["soul", 1]]],
+  ["Bossa Nova", [["bossa", 3], ["brazil", 2]]],
+  ["Latin", [["latin", 2], ["salsa", 2], ["cuban", 2]]],
+  ["Rock", [["rock", 1], ["britpop", 1], ["punk", 1], ["grunge", 1]]],
+  ["Pop", [["pop", 1], ["folk", 2], ["country", 1], ["acoustic", 1]]],
+  ["Reggae", [["reggae", 3]]],
+];
+function suggestGenre(artist) {
+  let best = null, bestScore = 1;
+  for (const [genre, rules] of GENRE_RULES) {
+    let score = 0;
+    for (const tag of ARTISTS[artist] || []) {
+      if (tag === "rhythm and blues") continue;                // R&B is not blues
+      if (genre === "Rock" && tag.includes("prog")) continue;  // prog counts for Progressive Rock only
+      const hit = rules.filter(([kw]) => tag.includes(kw)).map(([, w]) => w);
+      if (hit.length) score += Math.max(...hit);               // one match per tag
+    }
+    if (score > bestScore) { best = genre; bestScore = score; }
+  }
+  return best;
+}
+const DEFAULT_BAND = { keys: "piano chords", bass: "electric bass", drums: "drums" };
+const INSTRUMENTS = { Guitar: { family: "guitar", kw: "guitar" }, Piano: { family: "keys", kw: "piano" }, Bass: { family: "bass", kw: "bass" },
+  Drums: { family: "drums", kw: "drum" }, Saxophone: { kw: "sax" }, Trumpet: { kw: "trumpet" }, Voice: { kw: "vocal" },
+  Violin: { kw: "violin" }, Flute: { kw: "flute" } };
+const FAMILIES = ["keys", "guitar", "bass", "drums"];
+const ROOTS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+const MAX_TAGS = 10;
+
+const state = { instrument: null, artists: [], genres: [], autoGenres: {}, shownArtists: [...FEATURED], genresExpanded: false,
+  root: "C", mode: "major", length: 5, transitions: 16, tempo: 100 };
+const $ = id => document.getElementById(id);
+
+function el(tag, attrs = {}, text) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text != null) e.textContent = text;
+  return e;
+}
+function toggle(list, v) { const i = list.indexOf(v); i < 0 ? list.push(v) : list.splice(i, 1); }
+
+// autoGenres maps genre -> the artists that suggested it. A genre the user taps is theirs and leaves autoGenres.
+function toggleArtist(a) {
+  toggle(state.artists, a);
+  const g = suggestGenre(a);
+  if (!g) return;
+  if (state.artists.includes(a)) {
+    if (!state.genres.includes(g)) { state.genres.push(g); state.autoGenres[g] = [a]; }
+    else if (state.autoGenres[g]) state.autoGenres[g].push(a);
+  } else if (state.autoGenres[g]) {
+    state.autoGenres[g] = state.autoGenres[g].filter(x => x !== a);
+    if (!state.autoGenres[g].length) { delete state.autoGenres[g]; toggle(state.genres, g); }
+  }
+}
+function toggleGenre(g) { toggle(state.genres, g); delete state.autoGenres[g]; }
+function joinAnd(a) { return a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1]; }
+
+function artistTags() {
+  const kw = state.instrument ? INSTRUMENTS[state.instrument].kw : null;
+  const lists = state.artists.map(a => ARTISTS[a] || []);
+  const kept = [], removed = [];
+  for (let i = 0; lists.some(l => i < l.length); i++) {   // interleave so each artist contributes equally
+    for (const l of lists) {
+      const t = l[i];
+      if (!t || t === "instrumental" || kept.includes(t) || removed.includes(t)) continue;
+      if (kw && t.includes(kw)) removed.push(t); else kept.push(t);
+    }
+  }
+  return { kept: kept.slice(0, MAX_TAGS), removed };
+}
+
+function band() {
+  const fam = state.instrument ? INSTRUMENTS[state.instrument].family : null;
+  const sources = state.genres.length ? state.genres.map(g => GENRES[g]) : [DEFAULT_BAND];
+  const parts = {};
+  for (const f of FAMILIES) {
+    if (f === fam) continue;
+    for (const s of sources) if (s[f]) { parts[f] = s[f]; break; }
+  }
+  if (!parts.keys && !parts.guitar) {
+    parts[fam === "keys" ? "guitar" : "keys"] = fam === "keys" ? "rhythm guitar comping" : "electric piano comping";
+  }
+  return FAMILIES.filter(f => parts[f]).map(f => parts[f]);
+}
+
+function buildPrompt() {
+  const g = state.genres;
+  const desc = g.length ? `a ${joinAnd(g.map(x => x.toLowerCase()))} backing track` : "a backing track";
+  const parts = ["TrackType: Music"];
+  if (g.length) parts.push(`Genre: ${g.join(", ")}`);
+  parts.push(`${desc} for a soloist to improvise over`, joinAnd(band()));
+  const tags = artistTags().kept;
+  if (tags.length) parts.push(tags.join(", "));
+  parts.push(state.transitions ? `moving through distinct sections, changing every ${state.transitions} bars` : "one steady groove throughout");
+  parts.push("no lead melody", `${state.tempo} BPM`, `${state.root} ${state.mode}`);
+  return parts.join(", ");
+}
+
+function renderInstruments() {
+  const box = $("instruments"); box.innerHTML = "";
+  for (const name of Object.keys(INSTRUMENTS)) {
+    const b = el("button", { type: "button", class: "chip", "aria-pressed": String(state.instrument === name) }, name);
+    b.onclick = () => { state.instrument = state.instrument === name ? null : name; render(); };
+    box.append(b);
+  }
+}
+
+function renderArtists() {
+  const box = $("artists"); box.innerHTML = "";
+  for (const a of state.shownArtists) {
+    const b = el("button", { type: "button", class: "bubble", "aria-pressed": String(state.artists.includes(a)) }, a);
+    b.onclick = () => { toggleArtist(a); render(); };
+    box.append(b);
+  }
+  const more = el("button", { type: "button", class: "bubble more", "aria-expanded": String($("artist-search").classList.contains("open")) }, "+ More artists");
+  more.onclick = () => { $("artist-search").classList.toggle("open"); renderArtists(); if ($("artist-search").classList.contains("open")) $("artist-q").focus(); };
+  box.append(more);
+  renderArtistList();
+  const { kept, removed } = artistTags();
+  const tb = $("artist-tags"); tb.innerHTML = "";
+  for (const t of kept) tb.append(el("span", { class: "tag" }, t));
+  for (const t of removed) tb.append(el("span", { class: "tag off", title: "removed: you play this" }, t));
+}
+
+function renderArtistList() {
+  const q = $("artist-q").value.trim().toLowerCase();
+  const ul = $("artist-list"); ul.innerHTML = "";
+  Object.keys(ARTISTS).filter(a => !state.shownArtists.includes(a) && a.toLowerCase().includes(q)).sort().forEach(a => {
+    const li = el("li"); const b = el("button", { type: "button", class: "chip" }, a);
+    b.onclick = () => { state.shownArtists.push(a); toggleArtist(a); render(); };
+    li.append(b); ul.append(li);
+  });
+}
+
+function renderGenres() {
+  const box = $("genres"); box.innerHTML = "";
+  const shown = state.genresExpanded ? Object.keys(GENRES) : [...new Set([...FEATURED_GENRES, ...state.genres])];
+  for (const g of shown) {
+    const b = el("button", { type: "button", class: "bubble small", "aria-pressed": String(state.genres.includes(g)) }, g);
+    b.onclick = () => { toggleGenre(g); render(); };
+    box.append(b);
+  }
+  const auto = Object.entries(state.autoGenres).map(([g, by]) => `${g} (from ${joinAnd(by)})`);
+  $("genre-auto").textContent = auto.length ? `Picked for you: ${auto.join(", ")}. Tap to change.` : "";
+  const more = el("button", { type: "button", class: "bubble small more", "aria-expanded": String(state.genresExpanded) }, state.genresExpanded ? "Fewer" : "+ More");
+  more.onclick = () => { state.genresExpanded = !state.genresExpanded; render(); };
+  box.append(more);
+}
+
+function render() {
+  renderInstruments(); renderArtists(); renderGenres();
+  $("tempo-v").textContent = `${state.tempo} BPM`;
+  const barSecs = 4 * 60 / state.tempo;
+  $("sections-note").textContent = state.transitions
+    ? `About ${Math.max(1, Math.round(state.length * 60 / (barSecs * state.transitions)))} sections over ${state.length} min at ${state.tempo} BPM.`
+    : "The same groove for the whole track.";
+  $("prompt").textContent = buildPrompt();
+  const missing = [];
+  if (!state.instrument) missing.push("what you play");
+  if (!state.artists.length && !state.genres.length) missing.push("an artist or a genre");
+  $("start").disabled = missing.length > 0;
+  $("start-hint").textContent = missing.length ? `Choose ${joinAnd(missing)} to start.` : "";
+}
+
+function init() {
+  ROOTS.forEach(r => $("root").append(el("option", { value: r }, r)));
+  for (let m = 1; m <= 6; m++) $("length").append(el("option", { value: m }, `${m} minute${m > 1 ? "s" : ""}`));
+  $("length").value = state.length;
+  $("root").onchange = e => { state.root = e.target.value; render(); };
+  $("length").onchange = e => { state.length = +e.target.value; render(); };
+  $("transitions").onchange = e => { state.transitions = +e.target.value; render(); };
+  $("tempo").oninput = e => { state.tempo = +e.target.value; render(); };
+  $("artist-q").oninput = renderArtistList;
+  $("mode").querySelectorAll("button").forEach(b => b.onclick = () => {
+    state.mode = b.dataset.v;
+    $("mode").querySelectorAll("button").forEach(x => x.setAttribute("aria-pressed", String(x === b)));
+    render();
+  });
+  $("start").onclick = () => {
+    $("result-prompt").textContent = buildPrompt();
+    const rows = [["Instrument", state.instrument], ["Artists", state.artists.join(", ") || "none"],
+      ["Genres", state.genres.join(", ") || "none"], ["Key", `${state.root} ${state.mode}`], ["Tempo", `${state.tempo} BPM`],
+      ["Length", `${state.length} min (duration ${state.length * 60} s)`],
+      ["Transitions", state.transitions ? `every ${state.transitions} bars` : "none"]];
+    const dl = $("result-summary"); dl.innerHTML = "";
+    rows.forEach(([k, v]) => { dl.append(el("dt", {}, k), el("dd", {}, v)); });
+    $("result").classList.add("show");
+    $("result").scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+  render();
+}
+init();
+</script>
+</body>
+</html>
