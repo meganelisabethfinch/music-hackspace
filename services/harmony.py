@@ -177,29 +177,28 @@ def beats(path: str, ranges=()) -> dict:
         return _results[("beats", path, ranges)]
 
 
-def analyse(path: str) -> dict:
-    """Key and chords of an audio file, each None if its package is missing or the estimate fails. Cached."""
-    with _analysis_lock:
-        if path not in _results:
-            _results[path] = _analyse(path)
-        return _results[path]
-
-
-def _analyse(path: str) -> dict:
+def analyse(path: str, chords: bool = True) -> dict:
+    """Key and (if `chords`) chords of an audio file, each None if its package is missing, it is not asked for, or
+    the estimate fails. Each is cached on its own, so turning chords off skips their (slower) estimate."""
     result = {"key": None, "chords": None}
-    if available()["chords"]:
-        try:
-            result["chords"] = estimate_chords(path)
-        except Exception:
-            log.exception("chord estimation failed for %s", path)
     if available()["key"]:
-        try:
-            result["key"] = estimate_key(path)
-        except Exception:
-            log.exception("key estimation failed for %s", path)
+        result["key"] = _cached(("key", path), estimate_key, path)
+    if chords and available()["chords"]:
+        result["chords"] = _cached(("chords", path), estimate_chords, path)
     return result
 
 
-def prepare(path: str) -> None:
+def _cached(key, estimate, path):
+    with _analysis_lock:
+        if key not in _results:
+            try:
+                _results[key] = estimate(path)
+            except Exception:
+                log.exception("%s estimation failed for %s", key[0], path)
+                _results[key] = None
+        return _results[key]
+
+
+def prepare(path: str, chords: bool = True) -> None:
     """Start the analysis in the background, so it is cached by the time the page asks for it."""
-    threading.Thread(target=analyse, args=(path,), daemon=True).start()
+    threading.Thread(target=analyse, args=(path, chords), daemon=True).start()

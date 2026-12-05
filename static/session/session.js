@@ -438,10 +438,11 @@ loadTrack().then(async t => {
     audio.addEventListener("error", () => reject(new Error("Could not load the backing track.")), { once: true });
   });
   fetch(t.waveformUrl).then(r => r.json()).then(w => timeline.setWaveform(w));
+  // Chords and beats only if they are on in the site menu (the key is always found: it is quick).
   const steps = [
     ["Loading your backing track", () => audioReady],
-    ["Loading chords…", () => loadHarmony(t)],
-    ["Loading beats…", () => loadBeats(t)],
+    [analysis.chords ? "Loading chords…" : "Loading key…", () => loadHarmony(t)],
+    ...(analysis.beats ? [["Loading beats…", () => loadBeats(t)]] : []),
   ];
   try {
     for (const [title, run] of steps) {
@@ -463,6 +464,33 @@ const harmonyEl = document.getElementById("harmony");
 // The key line shows the key at the playhead: with sections, the current section's key (it changes as the track
 // moves into the next section); otherwise the track's key.
 // Likewise the time signature and tempo (from the beats), per section when there are sections.
+
+// Chord estimation and beat tracking, as set in the site menu (templates/topbar.html). Turned off, the page doesn't
+// ask for them (and the server doesn't compute them) and the metronome is hidden; the menu's switches apply at once.
+const analysis = { ...config.analysis };
+let chordsShown = false;  // chord regions on the timeline (not a loop's call/"you" regions)
+window.addEventListener("analysis-settings", ({ detail: { name, on } }) => {
+  analysis[name] = on;
+  if (name === "chords") {
+    if (on && track) loadHarmony(track);
+    else if (!on && chordsShown) {
+      timeline.setSections([]);
+      chordsShown = false;
+      keyLine.extra = "";
+    }
+  }
+  if (name === "beats") {
+    metronome.show(on);
+    if (on && track) loadBeats(track);
+    else if (!on) {
+      timeline.setBeats([]);
+      keyLine.meters = [];
+    }
+  }
+  timeline.draw();
+  keyLine.shown = null;
+  updateKeyLine();
+});
 const keyLine = { regions: [], keys: [], whole: null, meters: [], extra: "", shown: null };
 function updateKeyLine() {
   const t = audio.duration ? audio.currentTime % audio.duration : 0;
@@ -494,8 +522,10 @@ async function loadBeats(t) {
   if (!t.beatsUrl) return;
   try {
     const b = await (await fetch(t.beatsUrl + sectionRanges(t, { withTransitions: true }))).json();
-    if (!b?.beats) return;
-    timeline.setBeats(b.beats.slice().sort((x, y) => x.time - y.time));
+    if (!b?.beats || !analysis.beats) return;
+    const sorted = b.beats.slice().sort((x, y) => x.time - y.time);
+    timeline.setBeats(sorted);
+    metronome.setBeats(sorted);
     timeline.draw();
     keyLine.meters = b.sections;
     updateKeyLine();
@@ -510,11 +540,12 @@ async function loadHarmony(t) {
     keyLine.whole = h.key;
     if (h.section_keys?.some(Boolean)) keyLine.keys = h.section_keys;
     // A loop's call/"you" regions already mark the timeline; they take precedence over the chords.
-    if (h.chords && !timeline.sections.length) {
+    if (h.chords && analysis.chords && !timeline.sections.length) {
       const chords = h.chords.filter(c => c.label !== "N");
       timeline.setSections(chords);
       timeline.draw();
       keyLine.extra = `${chords.length} chords`;
+      chordsShown = true;
     }
     updateKeyLine();
   } catch {
@@ -545,8 +576,77 @@ const playhead = {
 };
 audio.addEventListener("timeupdate", () => playhead.update());
 
+// ---------------------------------------------------------------------------------------------------------
+// Metronome: a click on every estimated beat, higher on beat 1 of each bar. Clicks are scheduled on the audio
+// clock a little ahead of the playhead (so timer jitter doesn't move them), only while the track plays, and
+// carry on across loop repeats. Off by default; enabled once the beats have loaded.
+// ---------------------------------------------------------------------------------------------------------
+const metronome = {
+  button: document.getElementById("metronome"),
+  on: false,
+  beats: [],
+  until: 0,          // timeline time up to which clicks are scheduled
+  pending: new Set(),
+  LOOKAHEAD: 0.12,   // seconds of clicks scheduled ahead
+  show(visible) {  // hidden while beat tracking is off
+    this.button.hidden = !visible;
+    if (!visible) {
+      if (this.on) this.toggle();
+      this.setBeats([]);
+    }
+  },
+  setBeats(beats) {
+    this.beats = beats;
+    this.button.disabled = !beats.length;
+    this.button.title = beats.length ? "Metronome on/off" : "Metronome (needs the beats of the track)";
+  },
+  toggle() {
+    this.on = !this.on;
+    this.button.setAttribute("aria-pressed", String(this.on));
+    this.reset();
+  },
+  reset() {  // on toggle, pause and seek: drop clicks already scheduled, start again from the playhead
+    for (const osc of this.pending) osc.stop();
+    this.pending.clear();
+    this.until = playhead.time;
+  },
+  tick() {
+    if (!this.on || !audioContext || audio.paused || !this.beats.length) return;
+    const now = playhead.time, end = now + this.LOOKAHEAD;
+    if (this.until < now - 0.05 || this.until > end) this.until = now;  // jumped (seek, loop repeat)
+    const period = playhead.looping ? audio.duration : Infinity;
+    const firstRepeat = Number.isFinite(period) ? Math.floor(this.until / period) : 0;
+    const lastRepeat = Number.isFinite(period) ? Math.floor(end / period) : 0;
+    for (let k = firstRepeat; k <= lastRepeat; k++) {
+      const offset = Number.isFinite(period) ? k * period : 0;
+      for (const { time, beat } of this.beats) {
+        const t = offset + time;
+        if (t > this.until && t <= end) this.click((t - now) / audio.playbackRate, beat === 1);
+      }
+    }
+    this.until = end;
+  },
+  click(delay, downbeat) {
+    const at = audioContext.currentTime + Math.max(0, delay);
+    const osc = new OscillatorNode(audioContext, { frequency: downbeat ? 1760 : 1100 });
+    const gain = new GainNode(audioContext, { gain: 0 });
+    gain.gain.setValueAtTime(0, at);
+    gain.gain.linearRampToValueAtTime(downbeat ? 0.5 : 0.3, at + 0.002);
+    gain.gain.exponentialRampToValueAtTime(0.001, at + 0.05);
+    osc.connect(gain).connect(audioContext.destination);
+    osc.start(at);
+    osc.stop(at + 0.06);
+    this.pending.add(osc);
+    osc.onended = () => this.pending.delete(osc);
+  },
+};
+metronome.button.addEventListener("click", () => metronome.toggle());
+metronome.show(analysis.beats);
+setInterval(() => metronome.tick(), 25);  // a timer, not animation frames: keeps going in background tabs
+
 timeline.onSeek = t => {
   playhead.seek(t);
+  metronome.reset();
   timeline.setTime(playhead.time);
 };
 
@@ -667,6 +767,7 @@ audio.addEventListener("play", () => {
   playButton.textContent = "Pause"; playButton.ariaLabel = "Pause";
   finishButton.disabled = false;
 });
+audio.addEventListener("pause", () => metronome.reset());
 audio.addEventListener("pause", () => {  // also fires when the track ends
   playButton.textContent = "Play"; playButton.ariaLabel = "Play";
   stopMicrophone();

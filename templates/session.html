@@ -30,8 +30,14 @@
       <button id="finish" class="finish" disabled>Finish</button>
     </div>
     <p class="mic" id="mic" data-state="off">Mic off</p>
-    {# Mute individual instruments in the backing band. Not wired up yet: disabled. #}
-    <div class="band" role="group" aria-label="Mute backing band instruments">
+    {# The metronome (clicks on the estimated beats; enabled once they have loaded), then mute individual
+       instruments in the backing band (not wired up yet: disabled). #}
+    <div class="band" role="group" aria-label="Metronome and backing band instruments">
+      <button class="band-mute" id="metronome" aria-pressed="false" disabled
+              title="Metronome (needs the beats of the track)">
+        {% include "icons/metronome.svg" %}
+        <span>Metronome</span>
+      </button>
       {% for id, label, icon in [("drums", "Drums", "drum"), ("bass", "Bass", "guitar"),
                                  ("guitar", "Guitar", "guitar"), ("keys", "Keys", "keyboard")] %}
       <button class="band-mute" data-instrument="{{ id }}" aria-pressed="false" disabled

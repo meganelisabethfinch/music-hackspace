@@ -35,6 +35,24 @@ SESSION_METRICS = {
 }
 
 
+# Analysis the user can turn off in the site menu (templates/topbar.html), so the server doesn't spend time on what
+# isn't shown. Stored in cookies (absent = on); unavailable without the package that does it (madmom).
+ANALYSIS_OPTIONS = {"beats": "Beat tracking", "chords": "Chord estimation"}
+
+
+def analysis_settings() -> dict:
+    """{name: {"label", "available", "on"}} for each option, for this request."""
+    available = harmony.available()
+    return {name: {"label": label, "available": available[name],
+                   "on": available[name] and request.cookies.get(f"analysis_{name}") != "off"}
+            for name, label in ANALYSIS_OPTIONS.items()}
+
+
+@app.context_processor
+def inject_analysis_settings():
+    return {"analysis": analysis_settings()}
+
+
 def audio_path(filename: str) -> str:
     path = safe_join(str(AUDIO_DIR), filename)
     if path is None or not Path(path).is_file():
@@ -58,7 +76,7 @@ def track_info(filename: str) -> dict:
     """What the session page needs to play a backing track in audio/, and start its analysis."""
     path = audio_path(filename)
     sessions.prepare_backing(path)
-    harmony.prepare(path)
+    harmony.prepare(path, chords=analysis_settings()["chords"]["on"])
     return {
         "file": filename,
         "audioUrl": url_for("media", filename=filename),
@@ -82,6 +100,7 @@ def session_page():
         "track": track_info(args["file"]) if args.get("file") else None,
         "generate": None,
         "loop": None,
+        "analysis": {name: option["on"] for name, option in analysis_settings().items()},
     }
     if not config["track"] and args.get("mode"):
         config["loop"] = args.to_dict()  # posted as is to /api/loops
@@ -163,6 +182,8 @@ def beats_of(filename):
         ranges = _section_ranges()
     except ValueError:
         return jsonify(error="bad sections; use start-end in seconds, comma-separated"), 400
+    if not analysis_settings()["beats"]["on"]:  # turned off in the menu: don't spend time on it
+        return jsonify(None)
     return jsonify(harmony.beats(path, ranges))
 
 
@@ -177,7 +198,7 @@ def harmony_of(filename):
         ranges = _section_ranges()
     except ValueError:
         return jsonify(error="bad sections; use start-end in seconds, comma-separated"), 400
-    return jsonify(**harmony.analyse(path), section_keys=harmony.section_keys(path, ranges) if ranges else None,
+    return jsonify(**harmony.analyse(path, chords=analysis_settings()["chords"]["on"]), section_keys=harmony.section_keys(path, ranges) if ranges else None,
                    available=harmony.available())
 
 
@@ -254,7 +275,7 @@ def create_loop():
             body = json.loads(saved.read_text())
             path = safe_join(str(AUDIO_DIR), body.get("file", ""))
             if path and Path(path).is_file():  # otherwise its files were deleted: generate a new loop
-                harmony.prepare(path)
+                harmony.prepare(path, chords=analysis_settings()["chords"]["on"])
                 return jsonify(body)
         response = _create_loop(data)
         if response.status_code == 200:

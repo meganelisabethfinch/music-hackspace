@@ -1,5 +1,5 @@
 .session {
-  min-height: 100vh;
+  min-height: calc(100vh - 48px);  /* below the site's top bar (templates/topbar.html) */
   display: flex;
   flex-direction: column;
   padding: 24px;
@@ -124,6 +124,9 @@
   font-size: 12px;
 }
 .band-mute svg { width: 24px; height: 24px; }
+.band-mute:not(:disabled) { cursor: pointer; }
+.band-mute[hidden] { display: none; }
+.band-mute#metronome { width: 88px; }
 .band-mute:disabled { color: var(--color-muted); opacity: 0.45; }
 .band-mute[aria-pressed="true"] { background: var(--color-raised); color: var(--color-accent); }
 
