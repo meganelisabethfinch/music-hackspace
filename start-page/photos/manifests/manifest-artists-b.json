@@ -1,0 +1,152 @@
+[
+  {
+    "name": "Bill Evans",
+    "slug": "bill-evans",
+    "file": "out/bill-evans.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Bill_Evans_(1961_publicity_photo_by_Steve_Schapiro).jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/8/81/Bill_Evans_(1961_publicity_photo_by_Steve_Schapiro).jpg",
+    "license": "Public domain",
+    "author": "Steve Schapiro",
+    "note": "Pianist Bill Evans, 1961 Riverside publicity photo. Top of hair touches the top edge in the source."
+  },
+  {
+    "name": "Chet Baker",
+    "slug": "chet-baker",
+    "file": "out/chet-baker.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Chet_Baker_(1955_portrait).jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/7/73/Chet_Baker_(1955_portrait).jpg",
+    "license": "Public domain",
+    "author": "Unknown (distributed by Joe Glaser's Associated Booking Corporation)",
+    "note": "Young Chet, 1955."
+  },
+  {
+    "name": "B.B. King",
+    "slug": "b-b-king",
+    "file": "out/b-b-king.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:B.B._King_(46264650642).jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/5/55/B.B._King_(46264650642).jpg",
+    "license": "CC BY-SA 2.0",
+    "author": "John Mathew Smith & www.celebrity-photos.com",
+    "note": "Taken at NABOB, Washington DC, 1998. Chosen over the Wikipedia infobox image (face half-hidden behind guitar neck)."
+  },
+  {
+    "name": "Stevie Ray Vaughan",
+    "slug": "stevie-ray-vaughan",
+    "file": "out/stevie-ray-vaughan.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Stevie_Ray_Vaughan_and_Double_Trouble_(1983_publicity_photo_by_Don_Hunstein).jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/0/09/Stevie_Ray_Vaughan_and_Double_Trouble_(1983_publicity_photo_by_Don_Hunstein).jpg",
+    "license": "Public domain",
+    "author": "Don Hunstein",
+    "note": "Cropped to SRV from the 1983 Double Trouble publicity photo (other members mostly cut out; a sliver of Chris Layton's hair at bottom left and an arm at right). The Wikipedia infobox image (1983 live) has the face in shadow under a cap."
+  },
+  {
+    "name": "Muddy Waters",
+    "slug": "muddy-waters",
+    "file": "out/muddy-waters.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Muddy_Waters_november_1976.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/c/ce/Muddy_Waters_november_1976.jpg",
+    "license": "CC BY-SA 4.0",
+    "author": "Lionel Decoster",
+    "note": "Paris, 1976. B&W, mic stand and guitar in frame."
+  },
+  {
+    "name": "James Brown",
+    "slug": "james-brown",
+    "file": "out/james-brown.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:James_Brown_1996_(HQ).jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/b/b1/James_Brown_1996_(HQ).jpg",
+    "license": "CC BY-SA 2.0",
+    "author": "John Mathew Smith & www.celebrity-photos.com",
+    "note": "Washington DC, 1996. Tight face crop (source only 1280 wide after download)."
+  },
+  {
+    "name": "D'Angelo",
+    "slug": "d-angelo",
+    "file": "out/d-angelo.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:D'Angelo_Pori_Jazz_2012_(cropped).jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/f/f4/D'Angelo_Pori_Jazz_2012_(cropped).jpg",
+    "license": "CC BY-SA 3.0",
+    "author": "Roquai",
+    "note": "Pori Jazz 2012. Microphone covers the mouth; only usable free-licensed photo found (others are tiny/dark)."
+  },
+  {
+    "name": "Erykah Badu",
+    "slug": "erykah-badu",
+    "file": "out/erykah-badu.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Erykah_Badu_in_Nation19_Magazine.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/3/30/Erykah_Badu_in_Nation19_Magazine.jpg",
+    "license": "CC BY-SA 3.0",
+    "author": "Radiobums at English Wikipedia",
+    "note": "Backstage portrait for Nation19 magazine. Large hat dominates the frame; face sits in the lower half. Wikipedia infobox image (EssenceFest 2025) is a tight crop with the hat cut off."
+  },
+  {
+    "name": "Antonio Carlos Jobim",
+    "slug": "antonio-carlos-jobim",
+    "file": "out/antonio-carlos-jobim.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Ant%C3%B4nio_Carlos_Jobim.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/f/fc/Ant%C3%B4nio_Carlos_Jobim.jpg",
+    "license": "Public domain",
+    "author": "Unknown (Correio da Manha archive, 1965)",
+    "note": "Tom Jobim, 1965. Uses the uncropped scan, cropped past the scan border; grainy scan."
+  },
+  {
+    "name": "Jimi Hendrix",
+    "slug": "jimi-hendrix",
+    "file": "out/jimi-hendrix.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Jimi_Hendrix_(1967)_(cropped).jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/a/aa/Jimi_Hendrix_(1967)_(cropped).jpg",
+    "license": "Public domain",
+    "author": "Original photographer unknown",
+    "note": "Grona Lund, Stockholm, 24 May 1967. B&W, Marshall amp behind."
+  },
+  {
+    "name": "John Mayer",
+    "slug": "john-mayer",
+    "file": "out/john-mayer.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:JohnMayerin2019.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/8/89/JohnMayerin2019.jpg",
+    "license": "CC BY-SA 4.0",
+    "author": "Thatcommonkid (photo by Christian Sarkine)",
+    "note": "Live 2019, stage lighting colour cast; subject small in the source so the crop is a close crop of the upper body."
+  },
+  {
+    "name": "Pat Metheny",
+    "slug": "pat-metheny",
+    "file": "out/pat-metheny.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Pat_metheny_orch2.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/3/39/Pat_metheny_orch2.jpg",
+    "license": "CC BY-SA 2.0",
+    "author": "R. Steven Rainwater",
+    "note": "Orchestrion Project, Grand Prairie TX, 13 April 2010."
+  },
+  {
+    "name": "Robert Glasper",
+    "slug": "robert-glasper",
+    "file": "out/robert-glasper.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:RG_Trio_3.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/1/15/RG_Trio_3.jpg",
+    "license": "CC BY-SA 4.0",
+    "author": "SSPoffice (photo by Janette Beckman)",
+    "note": "Studio portrait, hand against face."
+  },
+  {
+    "name": "Norah Jones",
+    "slug": "norah-jones",
+    "file": "out/norah-jones.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:NorahJones-byPhilipRomano3.jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/5/5e/NorahJones-byPhilipRomano3.jpg",
+    "license": "CC BY 4.0",
+    "author": "PhilipRomanoPhoto",
+    "note": "Hell's Kitchen anniversary event, April 2025. Colourful background."
+  },
+  {
+    "name": "Santana",
+    "slug": "santana",
+    "file": "out/santana.webp",
+    "source_page": "https://commons.wikimedia.org/wiki/File:Santana_Acer_Arena_(5558151833)_(cropped).jpg",
+    "image_url": "https://upload.wikimedia.org/wikipedia/commons/2/2c/Santana_Acer_Arena_(5558151833)_(cropped).jpg",
+    "license": "CC BY-SA 2.0",
+    "author": "Eva Rinaldi",
+    "note": "Carlos Santana live (subject is Carlos Santana, not the band). Stage lighting, face partly shaded by hat."
+  }
+]
