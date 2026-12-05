@@ -19,8 +19,8 @@ app = Flask(__name__)
 # here can be played with /session?file=<name>.
 AUDIO_DIR = stable_audio.OUTPUT_DIR
 
-# Dials on /session: metric name (services/metrics) -> how it is presented to a novice. "ends" label the
-# two ends of the dial in words; "range" overrides the metric's display range.
+# Metric dials for /session (not shown on the page for now): metric name (services/metrics) -> how it is
+# presented to a novice. "ends" label the two ends of the dial in words; "range" overrides the display range.
 SESSION_METRICS = {
     "chord_fit": {"label": "Notes fit the chords", "ends": ["clashing", "fitting"]},
     "timing_spread": {"label": "Timing wobble", "ends": ["tight", "loose"]},
@@ -68,9 +68,6 @@ def session_page():
     instrument = args.get("instrument", "other").lower()
     config = {
         "instrument": instrument,
-        "workletUrl": url_for("static", filename="session/capture-worklet.js"),
-        "metrics": [{**m, **SESSION_METRICS[m["name"]]}
-                    for m in sessions.metric_descriptions(list(SESSION_METRICS), instrument=instrument)],
         "track": track_info(args["file"]) if args.get("file") else None,
         "generate": None,
     }
@@ -127,7 +124,8 @@ def push_metrics_audio(session_id):
 def generate():
     """Generate audio from a text prompt via Stable Audio, saved in audio/.
 
-    JSON: prompt, duration (seconds, capped to what the backend can make), backend (optional).
+    JSON: prompt, duration (seconds, capped to what the backend can make), backend (optional), take
+    (optional: one id per press of START; repeating a take reuses its track instead of generating again).
     Returns the file name and the URLs the session page plays and draws it from.
     """
     data = request.get_json(silent=True) or {}
@@ -140,6 +138,7 @@ def generate():
             prompt,
             duration=data.get("duration", 10),
             backend=data.get("backend"),  # optional override: "api" or "local"
+            take=str(data.get("take", "")),
         )
     except stable_audio.StableAudioError as e:
         return jsonify(error=str(e)), 502

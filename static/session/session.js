@@ -1,4 +1,4 @@
-// /session page: a scrolling playback timeline, live metric dials, and the stream that feeds the metrics.
+// /session page: a scrolling playback timeline of the backing track, and a live waveform of the microphone.
 
 const config = JSON.parse(document.getElementById("session-config").textContent);
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -112,116 +112,118 @@ class Timeline {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Dials: a semicircle that fills with the accent colour up to the metric's live value.
+// Mic scope: a scrolling waveform of the microphone (peak level per animation frame, on a dB scale so quiet
+// playing is still visible), newest at the right. Shows the player that the mic hears them. Its clock only
+// runs while a mic is connected, so it freezes when the mic stops and carries on from there when it restarts.
 // ---------------------------------------------------------------------------------------------------------
-class Dial {
-  static RADIUS = 50;
-
-  constructor(parent, { label, range, ends }) {
-    const [loText, hiText] = ends ?? range;
-    this.range = range;
-    this.length = Math.PI * Dial.RADIUS;
-    const arc = `M 10 60 A ${Dial.RADIUS} ${Dial.RADIUS} 0 0 1 110 60`;
-    const el = document.createElement("div");
-    el.className = "dial";
-    el.innerHTML = `
-      <div class="dial-label"></div>
-      <svg viewBox="0 0 120 76" role="img">
-        <path class="dial-track" d="${arc}" fill="none" stroke-width="10"/>
-        <path class="dial-fill" d="${arc}" fill="none" stroke-width="10"
-              stroke-dasharray="${this.length}" stroke-dashoffset="${this.length}"/>
-        <text class="dial-value" x="60" y="56" text-anchor="middle">–</text>
-        <text class="dial-range" x="4" y="73" text-anchor="start"></text>
-        <text class="dial-range" x="116" y="73" text-anchor="end"></text>
-      </svg>`;
-    el.querySelector(".dial-label").textContent = label;
-    const [loEl, hiEl] = el.querySelectorAll(".dial-range");
-    loEl.textContent = loText;
-    hiEl.textContent = hiText;
-    this.fill = el.querySelector(".dial-fill");
-    this.text = el.querySelector(".dial-value");
-    parent.appendChild(el);
+class MicScope {
+  constructor(canvas, hint, { seconds = 6, floorDb = -60 } = {}) {
+    this.canvas = canvas;
+    this.hint = hint;
+    this.ctx = canvas.getContext("2d");
+    this.seconds = seconds;
+    this.floorDb = floorDb;
+    this.peaks = [];  // [{ time (scope clock, ms), level 0..1 }]
+    this.clock = 0;
+    this.lastNow = null;
+    this.colors = { live: css("--color-accent"), line: css("--color-line-strong") };
+    new ResizeObserver(() => this.resize()).observe(canvas);
   }
 
-  fraction(value) {
-    const [lo, hi] = this.range;
-    return Math.min(1, Math.max(0, (value - lo) / (hi - lo)));
+  connect(audioContext, source) {
+    this.analyser = new AnalyserNode(audioContext, { fftSize: 2048 });
+    this.samples = new Float32Array(this.analyser.fftSize);
+    // Through a silent gain to the output, so the browser keeps processing the analyser.
+    source.connect(this.analyser).connect(new GainNode(audioContext, { gain: 0 })).connect(audioContext.destination);
+    this.hint.hidden = true;
   }
 
-  set(value) {
-    if (value == null) {
-      this.fill.setAttribute("stroke-dashoffset", this.length);
-      this.text.textContent = "–";
-      return;
+  disconnect() {
+    this.analyser?.disconnect();
+    this.analyser = null;
+  }
+
+  resize() {
+    const dpr = window.devicePixelRatio || 1;
+    this.width = this.canvas.clientWidth;
+    this.height = this.canvas.clientHeight;
+    this.canvas.width = this.width * dpr;
+    this.canvas.height = this.height * dpr;
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  update(now) {
+    if (this.analyser && this.lastNow !== null) this.clock += now - this.lastNow;
+    this.lastNow = now;
+    if (this.analyser) {
+      this.analyser.getFloatTimeDomainData(this.samples);
+      let peak = 0;
+      for (const x of this.samples) peak = Math.max(peak, Math.abs(x));
+      const db = 20 * Math.log10(peak || 1e-9);
+      this.peaks.push({ time: this.clock, level: Math.min(1, Math.max(0, 1 - db / this.floorDb)) });
+      while (this.peaks.length && this.peaks[0].time < this.clock - this.seconds * 1000) this.peaks.shift();
     }
-    this.fill.setAttribute("stroke-dashoffset", this.length * (1 - this.fraction(value)));
-    this.text.textContent = value.toFixed(2);
-  }
-}
-
-// ---------------------------------------------------------------------------------------------------------
-// Metrics stream: sends the audio of a source node to the server in chunks, tagged with the backing-track
-// playback position, and returns the metric values. The source node is independent of what is played:
-// for now it is the playback element, later it can be a microphone (MediaStreamAudioSourceNode).
-// ---------------------------------------------------------------------------------------------------------
-class MetricsStream {
-  constructor({ chunkSeconds = 0.1, onValues }) {
-    this.chunkSeconds = chunkSeconds;
-    this.onValues = onValues;
-    this.blocks = [];
-    this.inFlight = false;
+    this.draw(this.clock);
   }
 
-  async connect(audioContext, sourceNode, { getPosition, isActive, backing, instrument, metrics }) {
-    this.getPosition = getPosition;
-    this.isActive = isActive;
-    const response = await fetch("/api/metrics/sessions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ sample_rate: audioContext.sampleRate, backing, instrument, metrics }),
-    });
-    const { id } = await response.json();
-    this.url = `/api/metrics/sessions/${id}/audio`;
-    this.chunkSamples = Math.round(this.chunkSeconds * audioContext.sampleRate);
-
-    await audioContext.audioWorklet.addModule(config.workletUrl);
-    const capture = new AudioWorkletNode(audioContext, "capture");
-    capture.port.onmessage = e => this.add(e.data);
-    const mute = new GainNode(audioContext, { gain: 0 });  // keeps the capture node running
-    sourceNode.connect(capture).connect(mute).connect(audioContext.destination);
-  }
-
-  add(block) {
-    if (!this.isActive()) return;
-    this.blocks.push(block);
-    if (!this.inFlight && this.blocks.reduce((n, b) => n + b.length, 0) >= this.chunkSamples) this.send();
-  }
-
-  async send() {
-    const total = this.blocks.reduce((n, b) => n + b.length, 0);
-    const chunk = new Float32Array(total);
-    let offset = 0;
-    for (const b of this.blocks) { chunk.set(b, offset); offset += b.length; }
-    this.blocks = [];
-    this.inFlight = true;
-    try {
-      const response = await fetch(`${this.url}?t=${this.getPosition()}`, { method: "POST", body: chunk.buffer });
-      if (response.ok) this.onValues(await response.json());
-    } finally {
-      this.inFlight = false;
+  draw(now) {
+    const { ctx, width: w, height: h } = this;
+    if (!w) return;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = this.colors.line;
+    ctx.fillRect(0, h / 2 - 0.5, w, 1);
+    ctx.fillStyle = this.colors.live;
+    const pxPerMs = w / (this.seconds * 1000);
+    for (const { time, level } of this.peaks) {
+      const x = w - (now - time) * pxPerMs;
+      const amp = level * (h / 2 - 4);
+      ctx.fillRect(x, h / 2 - amp, 2, Math.max(1, amp * 2));
     }
   }
 }
 
 // ---------------------------------------------------------------------------------------------------------
 // Backing track: given by the server (?file=), or generated from the prompt START sent (?prompt=).
+// Only START triggers a generation: the first load tags it with a take id in the URL, and once the track is
+// ready the URL points at the file. Reloading then reuses that track (or waits for it, if still generating).
 // ---------------------------------------------------------------------------------------------------------
+function setUrlParams(changes) {
+  const url = new URL(window.location.href);
+  for (const [key, value] of Object.entries(changes)) {
+    if (value == null) url.searchParams.delete(key); else url.searchParams.set(key, value);
+  }
+  history.replaceState(null, "", url);
+}
+
 const statusEl = document.getElementById("status");
 function showStatus(text, { error = false, html = false } = {}) {
   statusEl.hidden = !text;
   statusEl.classList.toggle("error", error);
   if (html) statusEl.innerHTML = text; else statusEl.textContent = text;
 }
+
+// Spinner and running timer over the timeline, from START until the track is ready to play.
+const loading = {
+  el: document.getElementById("loading"),
+  title: document.getElementById("loading-title"),
+  timer: document.getElementById("loading-timer"),
+  note: document.getElementById("loading-note"),
+  show(title, note = "") {
+    this.title.textContent = title;
+    this.note.textContent = note;
+    if (this.interval) return;  // keep counting from the first show
+    this.started = Date.now();
+    const tick = () => { this.timer.textContent = `${Math.floor((Date.now() - this.started) / 1000)} s`; };
+    tick();
+    this.interval = setInterval(tick, 250);
+    this.el.hidden = false;
+  },
+  hide() {
+    clearInterval(this.interval);
+    this.interval = null;
+    this.el.hidden = true;
+  },
+};
 
 async function loadTrack() {
   if (config.track) return config.track;
@@ -230,27 +232,25 @@ async function loadTrack() {
     showStatus('No backing track yet. <a href="/start">Start a session</a> to generate one.', { html: true });
     return null;
   }
+  const take = new URL(window.location.href).searchParams.get("take") || Math.random().toString(36).slice(2, 10);
+  setUrlParams({ take });
   const capped = gen.requested > gen.duration
-    ? ` (${formatTime(gen.duration)}, the longest this model makes; you asked for ${formatTime(gen.requested)})` : "";
-  const started = Date.now();
-  const tick = () => showStatus(`Generating your backing track${capped}… ${Math.round((Date.now() - started) / 1000)} s`);
-  tick();
-  const timer = setInterval(tick, 1000);
+    ? `${formatTime(gen.duration)} long, the longest this model makes (you asked for ${formatTime(gen.requested)}).` : "";
+  loading.show("Generating your backing track", capped);
   try {
     const response = await fetch("/api/generate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt: gen.prompt, duration: gen.duration }),
+      body: JSON.stringify({ prompt: gen.prompt, duration: gen.duration, take }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || `request failed (${response.status})`);
-    showStatus("");
+    setUrlParams({ file: data.file });  // the other parameters stay, for the rest of the session
     return data;
   } catch (e) {
+    loading.hide();
     showStatus(`Could not generate the backing track: ${e.message}`, { error: true });
     return null;
-  } finally {
-    clearInterval(timer);
   }
 }
 
@@ -262,14 +262,19 @@ audio.preload = "auto";
 const timeline = new Timeline(document.getElementById("timeline"));
 const playButton = document.getElementById("play");
 const clock = document.getElementById("clock");
-const dials = Object.fromEntries(config.metrics.map(m => [m.name, new Dial(document.getElementById("dials"), m)]));
+const micScope = new MicScope(document.getElementById("mic-scope"), document.getElementById("mic-scope-hint"));
 let track = null;
 
 loadTrack().then(t => {
   if (!t) return;
   track = t;
+  if (!loading.el.hidden) loading.show("Loading your backing track");
+  audio.addEventListener("canplay", () => { loading.hide(); playButton.disabled = false; }, { once: true });
+  audio.addEventListener("error", () => {
+    loading.hide();
+    showStatus("Could not load the backing track.", { error: true });
+  }, { once: true });
   audio.src = t.audioUrl;
-  playButton.disabled = false;
   fetch(t.waveformUrl).then(r => r.json()).then(w => timeline.setWaveform(w));
 });
 
@@ -278,37 +283,128 @@ timeline.onSeek = t => {
   timeline.setTime(audio.currentTime);
 };
 
+// Audio graph: the backing track goes to the speakers (and is what the timeline shows); the microphone goes
+// only to the mic scope, never to the speakers. The mic is on only while the backing track plays (and during
+// the count-in): it is turned on by Play and off whenever playback stops.
+const micEl = document.getElementById("mic");
+let micState = "off";
+function setMic(state) {
+  micState = state;
+  micEl.dataset.state = state;
+  micEl.textContent = state === "listening" ? "Mic on" : "Mic off";
+}
+
 let audioContext = null;
 function startAudioGraph() {
   audioContext = new AudioContext();
   const playback = audioContext.createMediaElementSource(audio);
   playback.connect(audioContext.destination);
-
-  // Not awaited: playback starts at once; metrics start once the server session is ready.
-  const stream = new MetricsStream({ onValues: values => { for (const [name, v] of Object.entries(values)) dials[name]?.set(v); } });
-  stream.connect(audioContext, playback, {
-    getPosition: () => audio.currentTime,
-    isActive: () => !audio.paused,
-    backing: track.file,
-    instrument: config.instrument,
-    metrics: config.metrics.map(m => m.name),
-  });
 }
 
+// Resolves true once the mic is on (asking for permission the first time), false if the mic is unavailable;
+// a later Play asks again.
+let micReady = null;
+let micStream = null;
+function ensureMicrophone() {
+  micReady ??= startMicrophone().then(ok => { if (!ok) micReady = null; return ok; });
+  return micReady;
+}
+
+async function startMicrophone() {
+  setMic("asking");
+  showStatus("");
+  let mic;
+  try {
+    // Raw signal: echo cancellation, noise suppression and auto gain are made for speech and distort music.
+    mic = await navigator.mediaDevices.getUserMedia({
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false },
+    });
+  } catch (e) {
+    setMic("unavailable");
+    showStatus(`The session needs your microphone, which is unavailable (${e.message}). Allow microphone access ` +
+               "for this page in your browser, then press Play again.", { error: true });
+    return false;
+  }
+  micStream = mic;
+  setMic("listening");
+  micScope.connect(audioContext, audioContext.createMediaStreamSource(mic));
+  return true;
+}
+
+function stopMicrophone() {
+  micStream?.getTracks().forEach(t => t.stop());  // releases the device (the browser's mic indicator goes off)
+  micStream = null;
+  micReady = null;
+  micScope.disconnect();
+  if (micState === "listening") setMic("off");
+}
+
+// Big 3-2-1 over the page; resolves true when it reaches the end, false if cancelled (click or Space).
+const countdown = {
+  el: document.getElementById("countdown"),
+  number: document.getElementById("countdown-number"),
+  active: false,
+  run(from = 3) {
+    return new Promise(resolve => {
+      this.active = true;
+      this.finish = ok => {
+        clearInterval(this.interval);
+        this.active = false;
+        this.el.hidden = true;
+        resolve(ok);
+      };
+      let n = from;
+      const show = () => {
+        this.number.textContent = n;
+        this.number.style.animation = "none";
+        void this.number.offsetWidth;  // restart the pop animation for each number
+        this.number.style.animation = "";
+      };
+      show();
+      this.el.hidden = false;
+      this.interval = setInterval(() => { if (--n === 0) this.finish(true); else show(); }, 1000);
+    });
+  },
+  cancel() { if (this.active) this.finish(false); },
+};
+countdown.el.addEventListener("click", () => countdown.cancel());
+
+// Play: mic first, then (from the top of the track) the countdown, then the backing track. Pause is immediate.
+let starting = false;
 async function togglePlay() {
   if (!track) return;
-  if (!audioContext) startAudioGraph();
-  await audioContext.resume();
-  if (audio.paused) await audio.play(); else audio.pause();
+  if (countdown.active) { countdown.cancel(); return; }
+  if (!audio.paused) { audio.pause(); return; }
+  if (starting) return;
+  starting = true;
+  try {
+    if (!audioContext) startAudioGraph();
+    await audioContext.resume();
+    playButton.disabled = true;  // the mic line says what it is waiting for
+    const micOk = await ensureMicrophone();
+    playButton.disabled = false;
+    if (!micOk) return;
+    // Count in only when starting from the top (the first play, or after the track ended); resume at once.
+    const fromStart = audio.currentTime < 0.1 || audio.ended;
+    if (!fromStart || await countdown.run(3)) await audio.play();
+    else stopMicrophone();  // count-in cancelled
+  } finally {
+    starting = false;
+  }
 }
 playButton.addEventListener("click", togglePlay);
 document.addEventListener("keydown", e => {
   if (e.code === "Space" && e.target === document.body) { e.preventDefault(); togglePlay(); }
 });
 audio.addEventListener("play", () => { playButton.textContent = "Pause"; playButton.ariaLabel = "Pause"; });
-audio.addEventListener("pause", () => { playButton.textContent = "Play"; playButton.ariaLabel = "Play"; });
+audio.addEventListener("pause", () => {  // also fires when the track ends
+  playButton.textContent = "Play"; playButton.ariaLabel = "Play";
+  stopMicrophone();
+});
+audio.addEventListener("ended", stopMicrophone);
 
-(function frame() {
+(function frame(now) {
+  micScope.update(now ?? performance.now());
   timeline.setTime(audio.currentTime);
   clock.textContent = `${formatTime(audio.currentTime)} / ${formatTime(audio.duration || 0)}`;
   requestAnimationFrame(frame);

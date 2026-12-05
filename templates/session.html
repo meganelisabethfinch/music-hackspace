@@ -6,17 +6,27 @@
 {% endblock %}
 {% block content %}
 <div class="session">
-  <header class="dials" id="dials" aria-label="Metrics"></header>
+  <header class="mic-scope">
+    <canvas id="mic-scope" aria-label="Live waveform of your microphone"></canvas>
+    <p class="mic-scope-hint" id="mic-scope-hint">Your microphone shows here once it is on. Press Play to start.</p>
+  </header>
 
   <main class="player">
     <div class="timeline">
       <canvas id="timeline" aria-label="Playback timeline: click or drag to seek"></canvas>
+      <div class="loading" id="loading" role="status" aria-live="polite" hidden>
+        <div class="spinner" aria-hidden="true"></div>
+        <p class="loading-title" id="loading-title">Generating your backing track</p>
+        <p class="loading-timer" id="loading-timer">0 s</p>
+        <p class="loading-note" id="loading-note"></p>
+      </div>
     </div>
     <p class="status" id="status" role="status" hidden></p>
     <div class="transport">
       <button id="play" class="play" aria-label="Play" disabled>Play</button>
       <span class="clock" id="clock">0:00 / 0:00</span>
     </div>
+    <p class="mic" id="mic" data-state="off">Mic off</p>
     {# Mute individual instruments in the backing band. Not wired up yet: disabled. #}
     <div class="band" role="group" aria-label="Mute backing band instruments">
       {% for id, label, icon in [("drums", "Drums", "drum"), ("bass", "Bass", "guitar"),
@@ -29,6 +39,10 @@
       {% endfor %}
     </div>
   </main>
+</div>
+<div class="countdown" id="countdown" role="status" aria-live="assertive" hidden>
+  <span class="countdown-number" id="countdown-number"></span>
+  <p class="countdown-hint">Get ready to play · click or press Space to cancel</p>
 </div>
 <script id="session-config" type="application/json">{{ config | tojson }}</script>
 {% endblock %}
