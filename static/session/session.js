@@ -357,7 +357,7 @@ function describeLoop(d) {
 
 // ---------------------------------------------------------------------------------------------------------
 // Live transitions ("Next section"): POST /api/transitions makes a new loop in the chosen style, and a clip
-// [this track exactly as heard, up to the transition][the transition, inpainted][one pass of the new loop]. When it
+// [this track exactly as heard][the transition, inpainted between them][one pass of the new loop]. When it
 // is ready the page switches to the clip at the same position (or, if the transition is already behind, at the
 // next repeat), then loops the new loop. One <audio> element, so there can be a tiny gap at each switch.
 // ---------------------------------------------------------------------------------------------------------

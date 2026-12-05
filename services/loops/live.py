@@ -1,20 +1,20 @@
 """Live transitions: while a loop (or a multi-section track) plays, move to a new loop in another style.
 
-Same join as the sections of one track (generate.join_sections / inpaint_transition):
 1. The new loop is made on its own (generate._render, one section), so it is fully the new style and is saved like
    any loop (a live transition can start from it next).
-2. Track = [old track][new loop]. The old track's last `bars` (default TRANSITION_BARS) are inpainted with the new
-   style's prompt, the model hearing CONTEXT_BARS of the old track before and of the new loop after, so they lead
-   out of one into the other.
-3. The clip the page plays: [old track exactly as heard, up to the transition][transition][one pass of the new
-   loop exactly as its mix.wav]. The page can switch to it at the same position, and loop the new mix after it.
+2. The transition is inserted between them: the model gets [end of the old track][`bars` of silence][start of the
+   new loop] (CONTEXT_BARS either side) and inpaints the silence, so it leads out of one into the other.
+3. The clip the page plays: [old track exactly as heard][transition][one pass of the new loop exactly as its
+   mix.wav]. The page can switch to it at the same position, and loop the new mix after it.
+   Each join gets a FADE_SECONDS crossfade with the model's own render either side of the gap (it is continuous
+   across the gap's edges); transition_nofade.wav is the same clip with hard cuts, to compare by ear.
 """
 import json
 import re
 import time
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 import numpy as np
 
@@ -104,7 +104,7 @@ class LiveTransition:
     new_loop: Loop
     clip_path: str
     old_seconds: float
-    region: Region  # the transition, in the clip (and in the old track)
+    region: Region  # the transition, in the clip: right after the old track
     prompt: str
     warnings: List[str] = field(default_factory=list)
     timings: dict = field(default_factory=dict)
@@ -114,7 +114,7 @@ class LiveTransition:
         return {
             "id": self.new_loop.id, "from": self.from_id, "clip_url": url_for_path(self.clip_path),
             "old_seconds": round(self.old_seconds, 4), "new_seconds": round(new, 4),
-            "seconds": round(self.old_seconds + new, 4), "switch_at": round(self.old_seconds, 4),
+            "seconds": round(self.region.end + new, 4), "switch_at": round(self.region.end, 4),
             "bridge": self.region.to_json(), "prompt": self.prompt, "warnings": self.warnings,
             "timings": {k: round(v, 2) for k, v in self.timings.items()},
         }
@@ -154,33 +154,41 @@ def live_transition(data: dict, out_dir: Optional[Path] = None) -> LiveTransitio
 
     old_backing, old_mix = _read(folder / "backing.wav", sr), _read(folder / "mix.wav", sr)
     new_backing, new_mix = _read(Path(new_loop.backing_path), sr), _read(Path(new_loop.mix_path), sr)
-    n1 = old_backing.shape[1]
+    channels = old_backing.shape[0]
+    new_backing, new_mix = gen._match_channels(new_backing, channels), gen._match_channels(new_mix, channels)
+    n1 = old_mix.shape[1]
     old_seconds, bar = n1 / sr, old_spec.grid.bar_seconds
     total_bars = round(old_seconds / bar)
-    if total_bars < bars + gen.CONTEXT_BARS:
-        raise LoopError(f"the old loop is too short for a {bars}-bar transition")
-    first = total_bars - bars + 1
-    region = Region(old_seconds - bars * bar, old_seconds, (first, total_bars))
+    gap = gen._samples(bars * bar, sr)  # at the old tempo
+    region = Region(old_seconds, old_seconds + gap / sr, (total_bars + 1, total_bars + bars))
 
-    # 2. Inpaint the old track's last bars in [old][new], with the new style's prompt (as join_sections does).
+    # 2. Inpaint the silence in [end of old][silence][start of new], with the new style's prompt.
     t = time.perf_counter()
-    track = np.concatenate([old_backing, gen._match_channels(new_backing, old_backing.shape[0])], axis=1)
-    seed = new_spec.seed + 3
-    middle = gen.inpaint_transition(replace(old_spec, style=new_spec.style), backend, track, region, seed)
+    context = gen._samples(gen.CONTEXT_BARS * bar, sr)
+    before = old_backing[:, np.arange(n1 - context, n1) % n1]  # wraps round if the old track is short
+    after = new_backing[:, np.arange(context) % new_backing.shape[1]]
+    window = np.concatenate([before, np.zeros((channels, gap), np.float32), after], axis=1)
+    out = backend.inpaint(window, [(context / sr, (context + gap) / sr)], new_spec.style.prompt,
+                          new_spec.seed + 3, gen.TRANSITION_CFG)
     timings["transition"] = time.perf_counter() - t
 
     # 3. The clip, in the mixes' level: the transition's level ramps from the old mix's to the new one's.
     old_calls = [Region(r["start"], r["end"], tuple(r["bars"])) for r in meta.get("calls", [])]
-    gain = np.linspace(mix_scale(old_backing, old_mix, old_calls, sr),
-                       mix_scale(new_backing, new_mix, new_loop.calls, sr), middle.shape[1], dtype=np.float32)
-    a = gen._samples(region.start, sr)
-    middle = middle * gain
-    fade = min(gen._samples(gen.FADE_SECONDS, sr), middle.shape[1])
-    ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
-    middle[:, :fade] = old_mix[:, a:a + fade] * (1 - ramp) + middle[:, :fade] * ramp
-    clip = np.clip(np.concatenate([old_mix[:, :a], middle, gen._match_channels(new_mix, old_mix.shape[0])], axis=1),
-                   -1.0, 1.0)
-    clip_path = gen._save(Path(new_loop.mix_path).parent / "transition.wav", clip, sr)
+    g_old = mix_scale(old_backing, old_mix, old_calls, sr)
+    g_new = mix_scale(new_backing, new_mix, new_loop.calls, sr)
+    middle = out[:, context:context + gap] * np.linspace(g_old, g_new, gap, dtype=np.float32)
+    hard = np.concatenate([old_mix, middle, new_mix], axis=1)
+    clip = hard.copy()
+    f = min(gen._samples(gen.FADE_SECONDS, sr), gap, context)
+    ramp = np.linspace(0.0, 1.0, f, dtype=np.float32)
+    # Into the transition: the old mix's last f samples -> the model's render of them.
+    clip[:, n1 - f:n1] = old_mix[:, n1 - f:] * (1 - ramp) + out[:, context - f:context] * g_old * ramp
+    # Out of it: the model's render of the new loop's first f samples -> the new mix.
+    b = n1 + gap
+    clip[:, b:b + f] = out[:, context + gap:context + gap + f] * g_new * (1 - ramp) + new_mix[:, :f] * ramp
+    folder_new = Path(new_loop.mix_path).parent
+    clip_path = gen._save(folder_new / "transition.wav", np.clip(clip, -1.0, 1.0), sr)
+    gen._save(folder_new / "transition_nofade.wav", np.clip(hard, -1.0, 1.0), sr)
 
     result = LiveTransition(prev_id, new_loop, clip_path, old_seconds, region, new_spec.style.prompt,
                             warnings + new_loop.warnings, timings)
