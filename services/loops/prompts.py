@@ -81,3 +81,12 @@ def call_prompt(call: CallPattern, grid: Grid) -> str:
     else:
         body = f"solo {name}, short melodic lick phrase, no drums, no bass, no backing"
     return f"{body}, instrumental, {grid.bpm:g} BPM, {grid.key}"
+
+
+def call_in_context_prompt(backing: str, call: CallPattern) -> str:
+    """Prompt for regenerating the call bars ON the backing: the backing's own prompt (same style, band, key, tempo)
+    with its "no lead melody" swapped for the player's instrument playing a lick. Chosen by ear over a separate
+    solo layer, which never matched the band's tone."""
+    name = INSTRUMENTS.get(call.instrument, (call.instrument,))[0]
+    lead = "with a short drum fill" if call.instrument == "drums" else f"with a solo {name} playing a short melodic lead lick"
+    return backing.replace("no lead melody", lead) if "no lead melody" in backing else f"{backing}, {lead}"

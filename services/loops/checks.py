@@ -116,3 +116,16 @@ def gap_ratio(y: np.ndarray, sr: int, calls: Sequence[Region], gaps: Sequence[Re
     call = np.mean([rms(y[int(r.start * sr):int(r.end * sr)]) for r in calls])
     gap = max(rms(y[int(r.start * sr):int(r.end * sr)]) for r in gaps)
     return float(gap / call) if call > 0 else float("inf")
+
+
+def bar_loudness(y: np.ndarray, sr: int, bar_seconds: float) -> list:
+    """RMS of each whole bar (mono or [channels, samples])."""
+    y = y.mean(axis=0) if y.ndim == 2 else y
+    n = int(round(bar_seconds * sr))
+    return [rms(y[i:i + n]) for i in range(0, len(y) - n + 1, n)]
+
+
+def fades_out(y: np.ndarray, sr: int, bar_seconds: float, ratio: float = 0.5) -> bool:
+    """True if the last bar is much quieter than a typical bar: the model wrote an ending, which breaks a loop."""
+    bars = bar_loudness(y, sr, bar_seconds)
+    return len(bars) > 1 and bars[-1] < ratio * float(np.median(bars))

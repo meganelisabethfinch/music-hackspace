@@ -33,13 +33,15 @@ def off_key(key: Key, seconds):
 
 class FakeBackend:
     """Deterministic audio, no model. Plays notes of the key named in the prompt. `off_key_takes` makes the first
-    N text-to-audio calls / call phrases off key (to test retries). Inpaint also adds quiet noise over the WHOLE
-    source (gaps included), so gating has something to remove."""
+    N call takes off key (to test retries). Inpaint adds the phrase to the source in the masked regions and quiet
+    noise everywhere (like the model re-playing the whole clip), so keeping the gaps exact is tested."""
 
-    def __init__(self, name="local", max_regions=None, fail_on=None, off_key_takes=0, off_key_backings=0):
+    def __init__(self, name="local", max_regions=None, fail_on=None, off_key_takes=0, off_key_backings=0,
+                 fading_backings=0):
         self.name, self.max_regions, self.sample_rate = name, max_regions, SR
         self.fail_on = fail_on
         self.off_key_takes, self.off_key_backings = off_key_takes, off_key_backings
+        self.fading_backings = fading_backings  # first N backings go silent over their last 2.5 s
         self.calls = []
 
     @staticmethod
@@ -62,7 +64,12 @@ class FakeBackend:
         if self.off_key_backings > 0:
             self.off_key_backings -= 1
             return off_key(self._key(prompt), seconds)
-        return in_key(self._key(prompt), seconds)
+        audio = in_key(self._key(prompt), seconds)
+        if self.fading_backings > 0:  # like the model writing an ending just before the extra bars
+            self.fading_backings -= 1
+            cut = int(round(seconds * SR)) - int(round((2.5 + 4.8) * SR))  # silent from 2.5 s before the cut point
+            audio[:, max(0, cut):] = 0
+        return audio
 
     def inpaint(self, audio, regions, prompt, seed, cfg=3.0):
         self.calls.append(("inpaint", list(regions), seed))

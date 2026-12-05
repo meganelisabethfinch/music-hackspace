@@ -117,7 +117,14 @@ def test_local_call_loop_gates_gaps_to_zero(out_dir):
     for path in (loop.backing_path, loop.call_path, loop.mix_path):
         assert sf.info(path).frames == n  # every file is exactly the loop length
     assert np.abs(sf.read(loop.mix_path)[0]).max() == pytest.approx(0.95, abs=1e-3)
-    assert loop.check.gaps_ok is False  # the fake fills the gaps, so the pre-gate check must catch it
+    # The player's bars are the backing exactly, even though the model re-played them (the fake adds noise there).
+    backing, _ = sf.read(loop.backing_path, always_2d=True)
+    heard, _ = sf.read(loop.mix_path, always_2d=True)
+    for g in loop.gaps:  # the mix is only peak-normalised, so each gap is the backing times one constant
+        h, b = heard[round(g.start * SR):round(g.end * SR)], backing[round(g.start * SR):round(g.end * SR)]
+        assert np.allclose(h, b * (h * b).sum() / (b * b).sum(), atol=2e-4)
+    assert fake.calls[1][0] == "inpaint" and loop.prompts["call"].endswith("E major")
+    assert "solo electric guitar playing a short melodic lead lick" in loop.prompts["call"]
     assert set(loop.timings) >= {"load", "backing", "call", "checks", "save"}
 
 
@@ -147,7 +154,7 @@ def test_api_path_places_one_phrase_per_variation(out_dir):
     assert [c[0] for c in phrases] == ["text_to_audio"] * 4  # no inpaint on the API
     assert [c[1] for c in phrases] == [pytest.approx(2.4)] * 4
     assert len({c[2] for c in phrases}) == 4  # different seeds -> different calls
-    assert loop.backend == "api" and loop.check.gaps_ok is True
+    assert loop.backend == "api" and loop.check.calls_in_key is True
     call, _ = sf.read(loop.call_path, always_2d=True)
     for c in loop.calls:
         assert np.abs(call[round(c.start * SR) + 400:round(c.end * SR) - 400]).max() > 0.1
@@ -208,7 +215,7 @@ def test_route_returns_loop(client):
     assert body["call_regions"][0] == {"start": 0.0, "end": 4.8, "bars": [1, 2], "variation": 0}
     assert body["gap_regions"][0] == {"start": 4.8, "end": 9.6, "bars": [3, 4]}
     assert {"backing", "call"} <= set(body["prompts"])
-    assert {"bpm_found", "key_found", "key_ok", "gap_ratio", "gaps_ok"} <= set(body["check"])
+    assert {"bpm_found", "key_found", "key_ok", "tail_ok", "call_key_fits", "calls_in_key"} <= set(body["check"])
 
 
 def test_route_accepts_start_page_strings(client):
@@ -331,6 +338,23 @@ def test_backing_is_generated_long_and_trimmed_to_the_loop(out_dir):
     spec = spec_from_params({**BASE, "mode": "play", "seed": 3})
     fake = FakeBackend()
     loop = generate_loop(spec, choose=lambda pref, w: fake)
-    assert fake.calls[0][1] == pytest.approx(spec.seconds + generate.TAIL_PAD)  # asked for extra
+    assert fake.calls[0][1] == pytest.approx(spec.seconds + spec.grid.seconds(generate.TAIL_BARS))  # asked for extra
     backing, _ = sf.read(loop.backing_path, always_2d=True)
     assert len(backing) == round(spec.seconds * SR) and np.abs(backing[-40:]).max() > 0.01  # exact length, no silent tail
+
+
+def test_fading_backing_is_regenerated(out_dir):
+    spec = spec_from_params({**BASE, "mode": "play", "seed": 3})
+    fake = FakeBackend(fading_backings=1)
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    assert len([c for c in fake.calls if c[0] == "text_to_audio"]) == 2
+    assert loop.check.tail_ok is True and loop.check.backing_attempts == 2
+    assert checks.bar_loudness(sf.read(loop.backing_path, always_2d=True)[0].T, SR, spec.grid.bar_seconds)[-1] > 0.05
+
+
+def test_calls_are_inpainted_onto_the_backing(out_dir):
+    spec = spec_from_params(call_params(2))
+    fake = FakeBackend()
+    generate_loop(spec, choose=lambda pref, w: fake)
+    kind, regions, _ = fake.calls[1]
+    assert kind == "inpaint" and regions == [(r.start, r.end) for r in spec.call.calls(spec.grid)]

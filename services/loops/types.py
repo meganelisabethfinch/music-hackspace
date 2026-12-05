@@ -148,9 +148,8 @@ class LoopCheck:
     backing_attempts: Optional[int] = None
     call_key_fits: Optional[List[float]] = None  # one per call variation, after retries
     calls_in_key: Optional[bool] = None
-    call_attempts: Optional[int] = None  # passes (local) or rounds of phrases (API) used for the call layer
-    gap_ratio: Optional[float] = None  # loudest gap RMS / mean call RMS, before gating
-    gaps_ok: Optional[bool] = None
+    call_attempts: Optional[int] = None  # passes (local) or rounds of phrases (API) used for the calls
+    tail_ok: Optional[bool] = None  # backing's last bar isn't fading out (the model likes to write an ending)
 
     def to_json(self) -> dict:
         return {k: v for k, v in self.__dict__.items() if v is not None}

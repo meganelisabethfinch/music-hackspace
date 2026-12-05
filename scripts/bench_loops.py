@@ -52,7 +52,7 @@ def main():
                     src = app_module.AUDIO_DIR / url.split("/media/", 1)[1]
                     shutil.copy(src, args.copy_to / f"{label}_{data['backend']}_{stem}.wav")
 
-    print("\n| case | backend | bars | seconds | load | backing | call | checks | save | total | bpm found | key found | gap ratio | warnings |")
+    print("\n| case | backend | bars | seconds | load | backing | call | checks | save | total | bpm found | key found | call key fits | warnings |")
     print("|---|---|---|---|---|---|---|---|---|---|---|---|---|---|")
     for name, d, wall in rows:
         t, c = d["timings"], d["check"]
@@ -60,7 +60,7 @@ def main():
         print(f"| {label} | {d['backend']} | {d['bars']} | {d['seconds']:.1f} | {t.get('load', 0):.1f} | "
               f"{t.get('backing', 0):.1f} | {t.get('call', 0):.1f} | {t.get('checks', 0):.2f} | {t.get('save', 0):.2f} | "
               f"{wall:.1f} | {c.get('bpm_found')} ({'ok' if c.get('bpm_ok') else 'off'}) | "
-              f"{c.get('key_found')} ({'ok' if c.get('key_ok') else 'off'}) | {c.get('gap_ratio', '-')} | "
+              f"{c.get('key_found')} ({'ok' if c.get('key_ok') else 'off'}) | {c.get('call_key_fits', '-')} | "
               f"{len(d['warnings'])} |")
     for name, d, _ in rows:
         for w in d["warnings"]:
