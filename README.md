@@ -53,6 +53,7 @@ Set `STABLE_AUDIO_BACKEND` in `.env`:
 | Backend | Needs | Notes |
 |---|---|---|
 | `api` | `STABILITY_API_KEY` | Stability AI hosted API, returns mp3 |
+| `auto` | either of the below | `/api/loops` uses the local model if it loads, else the API (with a warning). Plain `/api/generate` treats `auto` as `local`. |
 | `local` | `STABLE_AUDIO_PATH` + `pip install -r requirements.txt` | Runs on this machine, returns wav. `STABLE_AUDIO_LOCAL_MODEL` picks the model (`small-music`/`small-sfx` work on a Mac; `medium` needs a CUDA GPU). The model loads on the first request (~20s) and stays in memory, so later requests take a few seconds. |
 
 ## Structure
@@ -60,6 +61,9 @@ Set `STABLE_AUDIO_BACKEND` in `.env`:
 ```
 app.py                    # routes: pages + POST /api/generate
 services/stable_audio.py  # Stable Audio wrapper (api + local backends)
+services/loops/           # POST /api/loops: backing loop + call-and-response layer
+tests/loops/              # python -m pytest tests (fake backend, no model needed)
+scripts/bench_loops.py    # timings + checks for /api/loops with the real backend
 templates/                # base.html + start/session/complete
 static/style.css
 ```
@@ -67,3 +71,36 @@ static/style.css
 ## API
 
 `POST /api/generate` with JSON `{"prompt": "...", "duration": 10, "backend": "local"}` (`backend` is optional and overrides `.env`) → `{"url": "/static/audio/<file>.wav"}`
+
+### `POST /api/loops`
+
+One seamless backing loop from the start page's settings (the same fields as `sessionParams()` in `start-page/src/lib/jam.ts`). In call mode it also returns a **call layer**: the player's own instrument plays a phrase, then leaves an equal-length silent gap for the player to answer. Several different calls take turns, then the loop repeats.
+
+```json
+{"prompt": "<buildPrompt() text, optional>", "instrument": "guitar", "artists": "Ed Sheeran", "genres": "Pop",
+ "key": "E major", "tempo": 100, "mode": "call", "bars": 2, "seed": 7, "backend": "auto"}
+```
+
+- `mode`: `play` (8-bar backing only) or `call`. `bars` (call mode): trading 1, 2 or 4 bars, default 2.
+- Loop length in call mode = 2 × `bars` × variations (1s → 4 calls, 2s → 2, 4s → 2), so at least 8 bars.
+- The prompt's "moving through distinct sections" clause is replaced with "one steady groove throughout". Without a prompt one is built from genres, artist tags, key and tempo.
+- 400 for bad input (key, tempo outside 40–240, bars not 1/2/4, loop over 110 s); 502 if generation fails.
+- Files are written to `static/audio/loops/<id>/` (gitignored).
+
+Response (trimmed):
+
+```json
+{"id": "3f2a9c1b7e44", "backend": "local", "seed": 7, "bpm": 100, "key": "E major", "bars": 8, "seconds": 19.2,
+ "bar_seconds": 2.4, "instrument": "guitar", "trading_bars": 2,
+ "backing_url": "/static/audio/loops/3f2a9c1b7e44/backing.wav",
+ "call_url": "/static/audio/loops/3f2a9c1b7e44/call.wav",
+ "mix_url": "/static/audio/loops/3f2a9c1b7e44/mix.wav",
+ "call_regions": [{"start": 0.0, "end": 4.8, "bars": [1, 2], "variation": 0},
+                  {"start": 9.6, "end": 14.4, "bars": [5, 6], "variation": 1}],
+ "gap_regions": [{"start": 4.8, "end": 9.6, "bars": [3, 4]}, {"start": 14.4, "end": 19.2, "bars": [7, 8]}],
+ "prompts": {"backing": "...", "call": "solo electric guitar, short melodic lick phrase, ..."},
+ "check": {"bpm_found": 100.0, "bpm_ok": true, "key_found": "E major", "key_ok": true, "gap_ratio": 0.018, "gaps_ok": true},
+ "warnings": [], "timings": {"load": 0.0, "backing": 4.0, "call": 6.8, "checks": 0.03, "save": 0.03}}
+```
+
+The checks (tempo, key, silent gaps) only add warnings; nothing is retried. Local: the call layer is one inpaint pass over a silent source with every call region masked. API: one text-to-audio per call phrase, placed on the grid in code (no inpaint, which costs far more credits).
