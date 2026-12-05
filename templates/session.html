@@ -6,6 +6,16 @@
 {% endblock %}
 {% block content %}
 <div class="session">
+  {# What the band is playing now (and what comes next), filled in by session.js once a loop has loaded. #}
+  <section class="now-playing" id="now-playing" aria-label="Now playing" hidden>
+    <dl class="now-stats">
+      <div><dt>Artist</dt><dd id="now-artist">–</dd></div>
+      <div><dt>Genre</dt><dd id="now-genre">–</dd></div>
+      <div><dt>Key</dt><dd id="now-key">–</dd></div>
+      <div><dt>BPM</dt><dd id="now-bpm">–</dd></div>
+    </dl>
+    <p class="now-next" id="now-next" hidden></p>
+  </section>
   <header class="mic-scope">
     <canvas id="mic-scope" aria-label="Live waveform of your microphone"></canvas>
     <p class="mic-scope-hint" id="mic-scope-hint">Your microphone shows here once it is on. Press Play to start.</p>
@@ -30,6 +40,25 @@
       <button id="finish" class="finish" disabled>Finish</button>
     </div>
     <p class="mic" id="mic" data-state="off">Mic off</p>
+    {# Live transitions (POST /api/transitions). Shown once a generated loop has loaded. #}
+    <form class="next-section" id="next-section" hidden>
+      <label>Artist
+        <select name="artists"><option value="">Keep current</option>
+          {% for a in next_section.artists %}<option>{{ a }}</option>{% endfor %}</select></label>
+      <label>Genre
+        <select name="genres"><option value="">From the artist</option>
+          {% for g in next_section.genres %}<option>{{ g }}</option>{% endfor %}</select></label>
+      <label>Key
+        <select name="key"><option value="">Keep current</option>
+          {% for k in next_section["keys"] %}<option>{{ k }}</option>{% endfor %}</select></label>
+      <label>BPM
+        <input name="tempo" type="number" min="40" max="240" placeholder="keep"></label>
+      <label>Transition
+        <select name="transition_bars"><option>1</option><option selected>2</option><option>4</option></select>
+        bars</label>
+      <button type="submit">Next section</button>
+      <p class="next-section-status" id="next-section-status" role="status"></p>
+    </form>
     {# The metronome (clicks on the estimated beats; enabled once they have loaded), then mute individual
        instruments in the backing band (not wired up yet: disabled). #}
     <div class="band" role="group" aria-label="Metronome and backing band instruments">

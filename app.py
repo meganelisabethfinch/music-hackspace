@@ -72,6 +72,18 @@ def start():
     return render_template("start.html")
 
 
+# Choices for the session page's "Next section" control: a few of the start page's artists (all in
+# static/start/artists.json, so their tags reach the prompt), its genres (start-page/src/lib/jam.ts GENRES) and keys.
+NEXT_SECTION = {
+    "artists": ["Ed Sheeran", "Oasis", "Frank Sinatra", "B.B. King", "Santana", "James Brown", "Pink Floyd",
+                "Coldplay", "Daft Punk", "Miles Davis", "Chet Baker"],
+    "genres": ["Bossa Nova", "Rock", "Progressive Rock", "Latin", "Jazz", "Blues", "Funk", "Neo-soul", "Pop", "Reggae",
+               "Hip hop", "Electronic", "Soul", "Metal"],
+    "keys": [f"{root} {mode}" for mode in ("major", "minor")
+             for root in ("C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")],
+}
+
+
 def track_info(filename: str) -> dict:
     """What the session page needs to play a backing track in audio/, and start its analysis."""
     path = audio_path(filename)
@@ -108,7 +120,7 @@ def session_page():
         requested = args.get("duration", 60, type=float)
         duration = min(requested, stable_audio.max_duration())
         config["generate"] = {"prompt": args["prompt"], "duration": duration, "requested": requested}
-    return render_template("session.html", config=config)
+    return render_template("session.html", config=config, next_section=NEXT_SECTION)
 
 
 @app.route("/loops-test")
@@ -293,12 +305,44 @@ def _create_loop(data: dict):
     except Exception as e:  # model or API failure
         app.logger.exception("loop generation failed")
         return jsonify(error=f"generation failed: {e}"), 502
-    rel = lambda p: Path(os.path.relpath(p, AUDIO_DIR)).as_posix()  # noqa: E731
-    body = loop.to_json(lambda p: url_for("media", filename=rel(p)))
-    # What the session player needs: it plays the mix; the chord metrics analyse the backing stem (no call layer).
-    body.update(track_info(rel(loop.backing_path)), audioUrl=body["mix_url"],
-                waveformUrl=url_for("waveform", filename=rel(loop.mix_path)))
+    loops.save_meta(loop, Path(loop.mix_path).parent)  # so a live transition can start from it
+    body = _loop_body(loop)
     app.logger.info("loop %s: %s", loop.id, body)
+    return jsonify(body)
+
+
+def _rel(path):
+    return Path(os.path.relpath(path, AUDIO_DIR)).as_posix()
+
+
+def _loop_body(loop):
+    body = loop.to_json(lambda p: url_for("media", filename=_rel(p)))
+    body.update(artists=list(loop.spec.style.artists), genres=list(loop.spec.style.genres))
+    # What the session player needs: it plays the mix; the chord metrics analyse the backing stem (no call layer).
+    body.update(track_info(_rel(loop.backing_path)), audioUrl=body["mix_url"],
+                waveformUrl=url_for("waveform", filename=_rel(loop.mix_path)))
+    return body
+
+
+@app.post("/api/transitions")
+def create_transition():
+    """Live transition from a loop made by /api/loops (or an earlier transition) to a new loop in a new style, joined
+    the way a track's sections are (services/loops/live.py). JSON: from (loop id); any /api/loops style field to change
+    (artists, genres, key, tempo, prompt, mode, bars, seed: the rest is kept from the old loop); transition_bars
+    (1-4, default 2); backend (default: the old loop's). Returns {transition: the clip to switch to, loop: the new
+    loop, same shape as /api/loops}."""
+    data = request.get_json(silent=True) or {}
+    try:
+        t = loops.live_transition(data, out_dir=AUDIO_DIR / "loops")
+    except loops.UnknownLoop as e:
+        return jsonify(error=str(e)), 404
+    except loops.LoopError as e:
+        return jsonify(error=str(e)), 400
+    except Exception as e:  # model or API failure
+        app.logger.exception("transition failed")
+        return jsonify(error=f"generation failed: {e}"), 502
+    body = {"transition": t.to_json(lambda p: url_for("media", filename=_rel(p))), "loop": _loop_body(t.new_loop)}
+    app.logger.info("transition %s -> %s: %s", t.from_id, t.new_loop.id, body["transition"])
     return jsonify(body)
 
 
