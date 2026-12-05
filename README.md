@@ -52,7 +52,7 @@ Set `STABLE_AUDIO_BACKEND` in `.env`:
 
 | Backend | Needs | Notes |
 |---|---|---|
-| `api` | `STABILITY_API_KEY` | Stability AI hosted API, returns mp3 |
+| `api` | `STABILITY_API_KEY` | Stability AI hosted API, returns wav, up to 190 s |
 | `local` | `STABLE_AUDIO_PATH` + `pip install -r requirements.txt` | Runs on this machine, returns wav. `STABLE_AUDIO_LOCAL_MODEL` picks the model (`small-music`/`small-sfx` work on a Mac; `medium` needs a CUDA GPU). The model loads on the first request (~20s) and stays in memory, so later requests take a few seconds. |
 
 ## Structure
@@ -68,6 +68,15 @@ static/style.css
 
 ## API
 
-`POST /api/generate` with JSON `{"prompt": "...", "duration": 10, "backend": "local"}` (`backend` is optional and overrides `.env`) → `{"url": "/static/audio/<file>.wav"}`
+`POST /api/generate` with JSON `{"prompt": "...", "duration": 10, "backend": "local"}` (`backend` is optional and overrides `.env`) → `{"file": "gen-<hash>.wav", "url": "/media/gen-<hash>.wav", "audioUrl": ..., "waveformUrl": ...}`
+
+Tracks are saved in `audio/` (git-ignored). `duration` is capped to what the backend can make (api 190 s, `small-music` 120 s, `medium` 380 s). The filename comes from the prompt and length, so the same request again reuses the saved file instead of generating (and paying) again.
 
 `POST /api/analyse` (multipart: `audio` file + start-page settings `root`, `mode`, `tempo`, `artists`, `genres`, `instrument`, plus an optional `hero`) → the player's style, three matches to jam with (mirror, stretch, foil) and the path of jams to their hero. Needs `pip install -r requirements-analysis.txt` and `bash scripts/setup_analysis_data.sh`; see [docs/player-analysis.md](docs/player-analysis.md).
+
+## Session page
+
+`/session` gets its backing track in one of two ways:
+
+- From START: `/session?prompt=...&duration=...` shows "Generating…", calls `/api/generate`, then plays the result.
+- For testing without generating: `/session?file=<name>` plays any file you put in `audio/` (wav, flac or ogg).

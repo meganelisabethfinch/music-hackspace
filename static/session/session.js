@@ -207,16 +207,64 @@ class MetricsStream {
 }
 
 // ---------------------------------------------------------------------------------------------------------
+// Backing track: given by the server (?file=), or generated from the prompt START sent (?prompt=).
+// ---------------------------------------------------------------------------------------------------------
+const statusEl = document.getElementById("status");
+function showStatus(text, { error = false, html = false } = {}) {
+  statusEl.hidden = !text;
+  statusEl.classList.toggle("error", error);
+  if (html) statusEl.innerHTML = text; else statusEl.textContent = text;
+}
+
+async function loadTrack() {
+  if (config.track) return config.track;
+  const gen = config.generate;
+  if (!gen) {
+    showStatus('No backing track yet. <a href="/start">Start a session</a> to generate one.', { html: true });
+    return null;
+  }
+  const capped = gen.requested > gen.duration
+    ? ` (${formatTime(gen.duration)}, the longest this model makes; you asked for ${formatTime(gen.requested)})` : "";
+  const started = Date.now();
+  const tick = () => showStatus(`Generating your backing track${capped}… ${Math.round((Date.now() - started) / 1000)} s`);
+  tick();
+  const timer = setInterval(tick, 1000);
+  try {
+    const response = await fetch("/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: gen.prompt, duration: gen.duration }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `request failed (${response.status})`);
+    showStatus("");
+    return data;
+  } catch (e) {
+    showStatus(`Could not generate the backing track: ${e.message}`, { error: true });
+    return null;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------
 // Wiring
 // ---------------------------------------------------------------------------------------------------------
-const audio = new Audio(config.audioUrl);
+const audio = new Audio();
 audio.preload = "auto";
 const timeline = new Timeline(document.getElementById("timeline"));
 const playButton = document.getElementById("play");
 const clock = document.getElementById("clock");
 const dials = Object.fromEntries(config.metrics.map(m => [m.name, new Dial(document.getElementById("dials"), m)]));
+let track = null;
 
-fetch(config.waveformUrl).then(r => r.json()).then(w => timeline.setWaveform(w));
+loadTrack().then(t => {
+  if (!t) return;
+  track = t;
+  audio.src = t.audioUrl;
+  playButton.disabled = false;
+  fetch(t.waveformUrl).then(r => r.json()).then(w => timeline.setWaveform(w));
+});
 
 timeline.onSeek = t => {
   audio.currentTime = Math.min(t, audio.duration || t);
@@ -234,12 +282,13 @@ function startAudioGraph() {
   stream.connect(audioContext, playback, {
     getPosition: () => audio.currentTime,
     isActive: () => !audio.paused,
-    backing: config.backing,
+    backing: track.file,
     instrument: config.instrument,
   });
 }
 
 async function togglePlay() {
+  if (!track) return;
   if (!audioContext) startAudioGraph();
   await audioContext.resume();
   if (audio.paused) await audio.play(); else audio.pause();

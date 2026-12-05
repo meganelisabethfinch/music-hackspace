@@ -17,10 +17,9 @@ from services import stable_audio  # noqa: E402
 
 app = Flask(__name__)
 
-AUDIO_DIR = Path(__file__).resolve().parent / "audio"
-# Hardcoded for now: the audio played in the /session playback widget, also used as the backing track for
-# the chord metrics. The audio the metrics are computed on is whatever the page streams to /api/metrics.
-SESSION_AUDIO = "The HARDEST Solo I've Transcribed In YEARS! George Benson Take Five [sSPtWmavHxo].wav"
+# Backing tracks: generated ones are saved here by services/stable_audio.py; any other audio file dropped in
+# here can be played with /session?file=<name>.
+AUDIO_DIR = stable_audio.OUTPUT_DIR
 
 
 def audio_path(filename: str) -> str:
@@ -42,17 +41,34 @@ def start():
     return render_template("start.html")
 
 
+def track_info(filename: str) -> dict:
+    """What the session page needs to play a backing track in audio/, and start its chord analysis."""
+    sessions.prepare_backing(audio_path(filename))
+    return {
+        "file": filename,
+        "audioUrl": url_for("media", filename=filename),
+        "waveformUrl": url_for("waveform", filename=filename),
+    }
+
+
 @app.route("/session")
 def session_page():
+    """The backing track comes from one of:
+    - ?file=<name>: a file already in audio/ (for testing without generating);
+    - ?prompt=...&duration=...: what START sends; the page asks /api/generate for it once it has loaded.
+    """
+    args = request.args
     config = {
-        "audioUrl": url_for("media", filename=SESSION_AUDIO),
-        "waveformUrl": url_for("waveform", filename=SESSION_AUDIO),
-        "backing": SESSION_AUDIO,
-        "instrument": request.args.get("instrument", "other").lower(),
+        "instrument": args.get("instrument", "other").lower(),
         "workletUrl": url_for("static", filename="session/capture-worklet.js"),
         "metrics": sessions.metric_descriptions(with_backing=True),
+        "track": track_info(args["file"]) if args.get("file") else None,
+        "generate": None,
     }
-    sessions.prepare_backing(audio_path(SESSION_AUDIO))
+    if not config["track"] and args.get("prompt"):
+        requested = args.get("duration", 60, type=float)
+        duration = min(requested, stable_audio.max_duration())
+        config["generate"] = {"prompt": args["prompt"], "duration": duration, "requested": requested}
     return render_template("session.html", config=config)
 
 
@@ -98,7 +114,11 @@ def push_metrics_audio(session_id):
 
 @app.post("/api/generate")
 def generate():
-    """Generate audio from a text prompt via Stable Audio."""
+    """Generate audio from a text prompt via Stable Audio, saved in audio/.
+
+    JSON: prompt, duration (seconds, capped to what the backend can make), backend (optional).
+    Returns the file name and the URLs the session page plays and draws it from.
+    """
     data = request.get_json(silent=True) or {}
     prompt = data.get("prompt")
     if not prompt:
@@ -113,7 +133,7 @@ def generate():
     except stable_audio.StableAudioError as e:
         return jsonify(error=str(e)), 502
 
-    return jsonify(url=url_for("static", filename=f"audio/{filename}"))
+    return jsonify(url=url_for("media", filename=filename), **track_info(filename))
 
 
 def _list_field(name):
