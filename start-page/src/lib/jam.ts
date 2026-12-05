@@ -19,36 +19,52 @@ export const GENRES: Record<string, BandParts> = {
   "Neo-soul": { keys: "Rhodes electric piano chords", bass: "deep bass", drums: "laid-back drums" },
   "Pop": { keys: "piano chords", guitar: "acoustic guitar strumming", bass: "electric bass", drums: "pop drums" },
   "Reggae": { keys: "organ bubble", guitar: "offbeat skank guitar", bass: "deep bass", drums: "one drop drums" },
+  "Hip hop": { keys: "dusty Rhodes chords", bass: "deep sub bass", drums: "boom bap drums" },
+  "Electronic": { keys: "analog synth pads and arpeggios", bass: "synth bass", drums: "four-on-the-floor electronic drums" },
+  "Soul": { keys: "Hammond organ", guitar: "clean rhythm guitar", bass: "warm electric bass", drums: "tight pocket drums" },
+  "Metal": { guitar: "heavy distorted rhythm guitar", bass: "distorted electric bass", drums: "double kick drums" },
 };
 export const FEATURED_GENRES = ["Bossa Nova", "Rock", "Progressive Rock", "Latin"];
 
-// Artist tag keyword -> genre weight. Order = tie-break priority. A genre needs a score of 2+ to be suggested.
+// Artist tag keyword -> genre weight. Order = tie-break priority (earlier wins a tie). A single matching tag is enough
+// to suggest a genre (score >= 1). Ported from the reference simulation genre_sim.py (NEW rules).
 const GENRE_RULES: [string, [string, number][]][] = [
   ["Progressive Rock", [["prog", 3]]],
+  ["Metal", [["metal", 3], ["thrash", 3], ["metalcore", 3], ["deathcore", 3], ["djent", 3]]],
+  ["Hip hop", [["hip hop", 2], ["rap", 2], ["trap", 2], ["boom bap", 3], ["grime", 2]]],
   ["Jazz", [["big band", 2], ["jazz", 1], ["bop", 1], ["swing", 1], ["lounge", 1]]],
   ["Blues", [["blues", 1]]],
   ["Funk", [["funk", 2]]],
   ["Neo-soul", [["neo soul", 3], ["neo-soul", 3], ["soul", 1]]],
+  ["Soul", [["soul", 1], ["r&b", 2], ["rhythm and blues", 2], ["motown", 2], ["gospel", 1]]],
   ["Bossa Nova", [["bossa", 3], ["brazil", 2]]],
   ["Latin", [["latin", 2], ["salsa", 2], ["cuban", 2]]],
+  ["Reggae", [["reggae", 3], ["dub", 1], ["ska", 1]]],
+  ["Electronic", [["electronic", 2], ["electronica", 2], ["electro", 2], ["house", 2], ["techno", 3], ["trance", 3],
+    ["edm", 3], ["dubstep", 3], ["drum and bass", 3], ["dance", 1], ["ambient", 1], ["idm", 3], ["synth", 1]]],
   ["Rock", [["rock", 1], ["britpop", 1], ["punk", 1], ["grunge", 1]]],
   ["Pop", [["pop", 1], ["folk", 2], ["country", 1], ["acoustic", 1]]],
-  ["Reggae", [["reggae", 3]]],
 ];
 
-export function suggestGenre(artist: string): string | null {
-  let best: string | null = null, bestScore = 1;
+export function suggestGenreFromTags(tags: string[]): string | null {
+  let best: string | null = null, bestScore = 0;
   for (const [genre, rules] of GENRE_RULES) {
     let score = 0;
-    for (const tag of ARTISTS[artist] || []) {
-      if (tag === "rhythm and blues") continue;                // R&B is not blues
-      if (genre === "Rock" && tag.includes("prog")) continue;  // prog counts for Progressive Rock only
+    for (const tag of tags) {
+      if (tag === "rhythm and blues" && genre === "Blues") continue;                        // R&B is not blues
+      if (genre === "Rock" && (tag.includes("prog") || tag.includes("metal"))) continue;    // those count for their own genres
+      if (genre === "Soul" && (tag.includes("neo") || (tag.includes("blues") && tag !== "rhythm and blues"))) continue; // neo soul, soul-blues
       const hit = rules.filter(([kw]) => tag.includes(kw)).map(([, w]) => w);
       if (hit.length) score += Math.max(...hit);               // one match per tag
     }
     if (score > bestScore) { best = genre; bestScore = score; }
   }
   return best;
+}
+
+// Tags for an artist: curated hand-cleaned tags first, otherwise tags carried in from the full artist list.
+export function suggestGenre(artist: string, tags?: string[]): string | null {
+  return suggestGenreFromTags(tags ?? ARTISTS[artist] ?? []);
 }
 
 export const DEFAULT_BAND: BandParts = { keys: "piano chords", bass: "electric bass", drums: "drums" };
@@ -69,6 +85,8 @@ export interface JamState {
   // genre -> the artists that suggested it. A genre the user taps is theirs and leaves autoGenres.
   autoGenres: Record<string, string[]>;
   shownArtists: string[];
+  // tags for artists picked from the full list (curated artists use ARTISTS)
+  extraTags: Record<string, string[]>;
   genresExpanded: boolean;
   root: string;
   mode: Mode;
@@ -78,9 +96,13 @@ export interface JamState {
 }
 
 export const initialState: JamState = {
-  instrument: null, artists: [], genres: [], autoGenres: {}, shownArtists: [...FEATURED], genresExpanded: false,
+  instrument: null, artists: [], genres: [], autoGenres: {}, shownArtists: [...FEATURED], extraTags: {}, genresExpanded: false,
   root: "C", mode: "major", length: 5, transitions: 16, tempo: 100,
 };
+
+export function tagsFor(s: JamState, a: string): string[] {
+  return ARTISTS[a] ?? s.extraTags[a] ?? [];
+}
 
 function toggled(list: string[], v: string): string[] {
   return list.includes(v) ? list.filter(x => x !== v) : [...list, v];
@@ -88,7 +110,7 @@ function toggled(list: string[], v: string): string[] {
 
 export function toggleArtist(s: JamState, a: string): JamState {
   const artists = toggled(s.artists, a);
-  const g = suggestGenre(a);
+  const g = suggestGenre(a, tagsFor(s, a));
   if (!g) return { ...s, artists };
   let genres = s.genres;
   const autoGenres = { ...s.autoGenres };
@@ -109,8 +131,9 @@ export function toggleGenre(s: JamState, g: string): JamState {
 }
 
 // Picking an artist from the "More artists" search adds its pad, then arms it.
-export function pickSearchedArtist(s: JamState, a: string): JamState {
-  return toggleArtist({ ...s, shownArtists: [...s.shownArtists, a] }, a);
+export function pickSearchedArtist(s: JamState, a: string, tags?: string[]): JamState {
+  const extraTags = tags && !ARTISTS[a] ? { ...s.extraTags, [a]: tags } : s.extraTags;
+  return toggleArtist({ ...s, shownArtists: [...s.shownArtists, a], extraTags }, a);
 }
 
 export function joinAnd(a: string[]): string {
@@ -119,7 +142,7 @@ export function joinAnd(a: string[]): string {
 
 export function artistTags(s: JamState): { kept: string[]; removed: string[] } {
   const kw = s.instrument ? INSTRUMENTS[s.instrument].kw : null;
-  const lists = s.artists.map(a => ARTISTS[a] || []);
+  const lists = s.artists.map(a => tagsFor(s, a));
   const kept: string[] = [], removed: string[] = [];
   for (let i = 0; lists.some(l => i < l.length); i++) {   // interleave so each artist contributes equally
     for (const l of lists) {
@@ -181,9 +204,39 @@ export function genreAutoText(s: JamState): string {
   return auto.length ? `Picked for you: ${auto.join(", ")}. Tap to change.` : "";
 }
 
-export function searchResults(s: JamState, query: string): string[] {
-  const q = query.trim().toLowerCase();
-  return Object.keys(ARTISTS).filter(a => !s.shownArtists.includes(a) && a.toLowerCase().includes(q)).sort();
+// ---- artist search ----
+const strip = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+export const normalize = (x: string) => strip(x).trim();
+
+export interface SearchIndex { names: string[]; norm: string[] }
+export const SEARCH_LIMIT = 30;
+export const MIN_QUERY = 2;
+
+// Built once per data set: names sorted alphabetically (accent-insensitive) with their normalised form alongside,
+// so a keystroke is one pass of startsWith/includes and never re-normalises the names.
+export function buildSearchIndex(names: string[]): SearchIndex {
+  const pairs = names.map(n => [n, strip(n)] as const).sort((x, y) => (x[1] < y[1] ? -1 : x[1] > y[1] ? 1 : x[0] < y[0] ? -1 : x[0] > y[0] ? 1 : 0));
+  return { names: pairs.map(p => p[0]), norm: pairs.map(p => p[1]) };
+}
+
+// Prefix matches first, then substring matches, each alphabetical; shown artists excluded; capped.
+export function searchArtists(idx: SearchIndex, query: string, exclude: readonly string[], limit = SEARCH_LIMIT): string[] {
+  const q = normalize(query);
+  if (q.length < MIN_QUERY) return [];
+  const skip = new Set(exclude);
+  const prefix: string[] = [], sub: string[] = [];
+  for (let i = 0; i < idx.norm.length && prefix.length < limit; i++) {
+    const at = idx.norm[i].indexOf(q);
+    if (at < 0 || skip.has(idx.names[i])) continue;
+    if (at === 0) prefix.push(idx.names[i]);
+    else if (sub.length < limit) sub.push(idx.names[i]);
+  }
+  return [...prefix, ...sub].slice(0, limit);
+}
+
+// Before 2 characters are typed: the curated artists that do not have a pad yet, alphabetical.
+export function curatedNotShown(s: JamState): string[] {
+  return Object.keys(ARTISTS).filter(a => !s.shownArtists.includes(a)).sort();
 }
 
 // Query string handed to /session when START is pressed. Lists are comma-joined; transitions is bars (0 = none);
@@ -205,7 +258,7 @@ export function sessionParams(s: JamState): URLSearchParams {
 export type Action =
   | { type: "instrument"; name: string }
   | { type: "artist"; name: string }
-  | { type: "searchedArtist"; name: string }
+  | { type: "searchedArtist"; name: string; tags?: string[] }
   | { type: "genre"; name: string }
   | { type: "genresExpanded" }
   | { type: "root"; value: string }
@@ -218,7 +271,7 @@ export function reducer(s: JamState, a: Action): JamState {
   switch (a.type) {
     case "instrument": return { ...s, instrument: s.instrument === a.name ? null : a.name };
     case "artist": return toggleArtist(s, a.name);
-    case "searchedArtist": return pickSearchedArtist(s, a.name);
+    case "searchedArtist": return pickSearchedArtist(s, a.name, a.tags);
     case "genre": return toggleGenre(s, a.name);
     case "genresExpanded": return { ...s, genresExpanded: !s.genresExpanded };
     case "root": return { ...s, root: a.value };

@@ -26,7 +26,7 @@ export default function App() {
             <ArtistPicker
               state={state}
               onToggle={name => dispatch({ type: "artist", name })}
-              onPickSearched={name => dispatch({ type: "searchedArtist", name })}
+              onPickSearched={(name, tags) => dispatch({ type: "searchedArtist", name, tags })}
             />
             <GenrePicker
               state={state}
@@ -34,6 +34,9 @@ export default function App() {
               onMore={() => dispatch({ type: "genresExpanded" })}
             />
             <Settings state={state} dispatch={dispatch} />
+            <p className="mt-4 text-sm text-muted">
+              <a href="/static/start/credits.html" target="_blank" rel="noopener" className="underline underline-offset-2 hover:text-ink">Photo credits</a>
+            </p>
           </main>
           <SessionSheet state={state} onStart={start} />
         </div>

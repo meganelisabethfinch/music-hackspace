@@ -4,7 +4,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import {
   ARTISTS, initialState, reducer, buildPrompt, artistTags, band, sectionsNote, startStatus,
-  shownGenres, genreAutoText, searchResults, suggestGenre, type Action, type JamState,
+  shownGenres, genreAutoText, curatedNotShown, buildSearchIndex, searchArtists, suggestGenre, type Action, type JamState,
 } from "../src/lib/jam";
 
 // Frozen copy of the original single-file mock (the behaviour the React port must match).
@@ -166,16 +166,26 @@ describe("data", () => {
     const { L } = loadLegacy();
     expect(norm(ARTISTS)).toEqual(norm(L.ARTISTS));
   });
-  it("suggestGenre matches legacy for every artist", () => {
-    const { L } = loadLegacy();
+  // The auto-pick rules were intentionally loosened (a single tag is enough, four new genres). Of the 31 curated
+  // artists exactly these four change; everyone else must still match the legacy result.
+  const CHANGED: Record<string, [string | null, string | null]> = {
+    "Daft Punk": [null, "Electronic"],
+    "Portishead": [null, "Electronic"],
+    "James Brown": ["Funk", "Soul"],
+    "Robert Glasper": [null, "Soul"],
+  };
+  it("suggestGenre matches legacy for every curated artist except the four intended changes", () => {
+    const changed: string[] = [];
     for (const a of Object.keys(ARTISTS)) {
-      const before = norm(L.state);
-      L.state.artists = []; L.state.genres = []; L.state.autoGenres = {};
+      const { L } = loadLegacy();
       L.toggleArtist(a);
       const legacyGenre = L.state.genres[0] ?? null;
-      expect(suggestGenre(a), a).toBe(legacyGenre);
-      Object.assign(L.state, before);
+      const now = suggestGenre(a);
+      if (now !== legacyGenre) changed.push(a);
+      if (CHANGED[a]) expect([legacyGenre, now], a).toEqual(CHANGED[a]);
+      else expect(now, a).toBe(legacyGenre);
     }
+    expect(changed.sort()).toEqual(Object.keys(CHANGED).sort());
   });
 });
 
@@ -212,7 +222,7 @@ describe("legacy parity", () => {
       expect(genreAutoText(s)).toBe(els["genre-auto"].textContent);
       expect(shownGenres(s)).toEqual(els["genres"].children.filter(e => !e.classes.has("more")).map(e => e._text));
       expect(s.shownArtists).toEqual(els["artists"].children.filter(e => !e.classes.has("more")).map(e => e._text));
-      expect(searchResults(s, "")).toEqual(els["artist-list"].children.map(li => li.children[0]._text));
+      expect(curatedNotShown(s)).toEqual(els["artist-list"].children.map(li => li.children[0]._text));
 
       // pressed states
       const pressed = (box: string) => els[box].children.filter(e => e.attrs["aria-pressed"] === "true" && !e.classes.has("more")).map(e => e._text);
@@ -221,19 +231,46 @@ describe("legacy parity", () => {
     });
   }
 
+  // Every curated artist, picked alone with Guitar: prompt and auto-genre line identical to legacy, except the four
+  // artists whose auto-pick intentionally changed (asserted explicitly below).
+  const INTENDED: Record<string, { genre: string; promptGenre: string; legacyGenre: string | null }> = {
+    "Daft Punk": { genre: "Electronic", promptGenre: "Genre: Electronic", legacyGenre: null },
+    "Portishead": { genre: "Electronic", promptGenre: "Genre: Electronic", legacyGenre: null },
+    "James Brown": { genre: "Soul", promptGenre: "Genre: Soul", legacyGenre: "Funk" },
+    "Robert Glasper": { genre: "Soul", promptGenre: "Genre: Soul", legacyGenre: null },
+  };
+  for (const artist of Object.keys(ARTISTS)) {
+    it(`curated artist ${artist}${INTENDED[artist] ? " (intended change)" : ""}`, () => {
+      const { L } = loadLegacy();
+      L.state.instrument = "Guitar"; L.toggleArtist(artist);
+      const s = reducer(reducer(initialState, { type: "instrument", name: "Guitar" }), { type: "artist", name: artist });
+      if (!INTENDED[artist]) {
+        expect(buildPrompt(s)).toBe(L.buildPrompt());
+        expect(norm(s.autoGenres)).toEqual(norm(L.state.autoGenres));
+        return;
+      }
+      const want = INTENDED[artist];
+      expect(L.state.genres[0] ?? null).toBe(want.legacyGenre);          // legacy really did differ
+      expect(s.genres).toEqual([want.genre]);
+      expect(genreAutoText(s)).toBe(`Picked for you: ${want.genre} (from ${artist}). Tap to change.`);
+      expect(buildPrompt(s)).toContain(want.promptGenre);
+      expect(startStatus(s)).toEqual({ disabled: false, hint: "" });
+    });
+  }
+
   it("covers at least 25 scenarios", () => {
     expect(Object.keys(scenarios).length).toBeGreaterThanOrEqual(25);
   });
 
-  it("search filter matches legacy for a query", () => {
+  it("curated search (2+ chars) returns the same artists as the legacy filter, ordering aside", () => {
     const { L, els } = loadLegacy();
     L.init();
-    els["artist-q"].value = "jazz";
-    els["artist-q"].oninput();
-    const legacy = els["artist-list"].children.map(li => li.children[0]._text);
-    expect(searchResults(initialState, "jazz")).toEqual(legacy);
-    els["artist-q"].value = "  MI ";
-    els["artist-q"].oninput();
-    expect(searchResults(initialState, "  MI ")).toEqual(els["artist-list"].children.map(li => li.children[0]._text));
+    const idx = buildSearchIndex(Object.keys(ARTISTS));
+    for (const q of ["jazz", "  MI ", "an", "zzz"]) {
+      els["artist-q"].value = q;
+      els["artist-q"].oninput();
+      const legacy = els["artist-list"].children.map(li => li.children[0]._text);
+      expect(searchArtists(idx, q, initialState.shownArtists).sort(), q).toEqual([...legacy].sort());
+    }
   });
 });
