@@ -12,7 +12,7 @@ import { JamDialog, reply, target, type Jams } from "./components/JamDialog";
 type Status = { state: "none" } | { state: "listening" } | { state: "done"; analysis: Analysis };
 
 // /complete: the session summary across the top, then who you sounded like (left) and players like you (right),
-// then the path to your hero. When /session hands over its recording (?take=, see analyse.ts), it goes to
+// then the path to your hero. When /session hands over its recording (?recording=, see analyse.ts), it goes to
 // POST /api/analyse and the real results replace the sample data; otherwise the page shows placeholder.ts.
 export default function CompleteApp({ data }: { data: PageData }) {
   const [status, setStatus] = useState<Status>(() => (takeUrl(window.location.search) ? { state: "listening" } : { state: "none" }));

@@ -49,10 +49,11 @@ import { analyseForm, instrumentOf, pathStory, personasFor, sharedTag, takeUrl, 
 
 describe("who to jam with next", () => {
   it("takes the recording only from this site", () => {
-    expect(takeUrl("?key=D+dorian&take=/media/takes/1.wav")).toBe("/media/takes/1.wav");
-    expect(takeUrl("?take=https://evil.example/x.wav")).toBeNull();
-    expect(takeUrl("?take=//evil.example/x.wav")).toBeNull();
+    expect(takeUrl("?key=D+dorian&take=k3j9x2ab&recording=/media/takes/1.wav")).toBe("/media/takes/1.wav");
+    expect(takeUrl("?recording=https://evil.example/x.wav")).toBeNull();
+    expect(takeUrl("?recording=//evil.example/x.wav")).toBeNull();
     expect(takeUrl("?key=C+major")).toBeNull();
+    expect(takeUrl("?take=k3j9x2ab")).toBeNull();  // the session's backing-track id, not a recording
   });
 
   it("sends the session's settings to /api/analyse, with its first artist as the hero", () => {

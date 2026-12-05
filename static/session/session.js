@@ -417,6 +417,7 @@ async function startMicrophone() {
 }
 
 function stopMicrophone() {
+  stopRecording();
   micStream?.getTracks().forEach(t => t.stop());  // releases the device (the browser's mic indicator goes off)
   micStream = null;
   micReady = null;
@@ -484,6 +485,7 @@ document.addEventListener("keydown", e => {
 audio.addEventListener("play", () => {
   playButton.textContent = "Pause"; playButton.ariaLabel = "Pause";
   finishButton.disabled = false;
+  startRecording();
 });
 audio.addEventListener("pause", () => {  // also fires when the track ends
   playButton.textContent = "Play"; playButton.ariaLabel = "Play";
@@ -494,10 +496,100 @@ audio.addEventListener("ended", () => {
   finishButton.classList.add("ready");  // at the end of a track the next step is the summary (a loop never ends)
 });
 
-// Finish: on to /complete with the session's settings as they are in the URL (file, key, tempo, artists, ...).
-finishButton.addEventListener("click", () => {
+// ---------------------------------------------------------------------------------------------------------
+// The take: while the backing track plays, the mic is also recorded, one clip per stretch of playing (Play to
+// Pause). Finish joins the clips into one mono WAV (the analysis can't read the browser's own WebM/MP4),
+// saves it with POST /api/takes and hands its URL to /complete as ?recording=, where it is analysed.
+// ---------------------------------------------------------------------------------------------------------
+const MAX_TAKE_SECONDS = 10 * 60;
+const clips = [];
+let recorder = null;
+let recorderStopped = Promise.resolve();
+
+function startRecording() {
+  if (!micStream || recorder || typeof MediaRecorder === "undefined") return;
+  const r = new MediaRecorder(micStream);
+  const chunks = [];
+  r.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  recorderStopped = new Promise(resolve => {
+    r.onstop = () => { if (chunks.length) clips.push(new Blob(chunks, { type: r.mimeType })); resolve(); };
+  });
+  r.start();
+  recorder = r;
+}
+
+function stopRecording() {
+  if (recorder?.state === "recording") recorder.stop();
+  recorder = null;
+}
+
+/** The clips as one mono 16-bit WAV (null if nothing was recorded), at most MAX_TAKE_SECONDS long. */
+async function takeWav() {
+  await recorderStopped;
+  if (!clips.length) return null;
+  const ctx = audioContext ?? new AudioContext();
+  const parts = [];
+  for (const clip of clips) {
+    const buf = await ctx.decodeAudioData(await clip.arrayBuffer());
+    const mono = new Float32Array(buf.length);
+    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
+      const data = buf.getChannelData(ch);
+      for (let i = 0; i < data.length; i++) mono[i] += data[i] / buf.numberOfChannels;
+    }
+    parts.push(mono);
+  }
+  const rate = ctx.sampleRate;
+  const total = Math.min(parts.reduce((n, p) => n + p.length, 0), MAX_TAKE_SECONDS * rate);
+  const view = new DataView(new ArrayBuffer(44 + 2 * total));
+  const text = (at, s) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
+  text(0, "RIFF"); view.setUint32(4, 36 + 2 * total, true); text(8, "WAVE");
+  text(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
+  view.setUint32(24, rate, true); view.setUint32(28, 2 * rate, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, "data"); view.setUint32(40, 2 * total, true);
+  let at = 44, left = total;
+  for (const p of parts) {
+    for (let i = 0; i < p.length && left > 0; i++, left--, at += 2) {
+      const s = Math.max(-1, Math.min(1, p[i]));
+      view.setInt16(at, s < 0 ? s * 0x8000 : s * 0x7fff, true);
+    }
+  }
+  return new Blob([view.buffer], { type: "audio/wav" });
+}
+
+async function saveTake() {
+  const wav = await takeWav();
+  if (!wav) return null;
+  const form = new FormData();
+  form.append("audio", wav, "take.wav");
+  const response = await fetch("/api/takes", { method: "POST", body: form });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `request failed (${response.status})`);
+  return data.url;
+}
+
+// Finish: on to /complete with the session's settings as they are in the URL (file, key, tempo, artists, ...)
+// and the take. If the take can't be saved, the page says so and a second Finish goes on without it.
+let finishing = false;
+let withoutTake = false;
+finishButton.addEventListener("click", async () => {
+  if (finishing) return;
+  finishing = true;
   audio.pause();
-  location.href = `/complete${location.search}`;
+  const next = new URL(`/complete${location.search}`, location.origin);
+  try {
+    if (!withoutTake) {
+      loading.show("Saving your take");
+      const url = await saveTake();
+      if (url) next.searchParams.set("recording", url);
+    }
+    location.href = next.pathname + next.search;
+  } catch (e) {
+    loading.hide();
+    finishing = false;
+    withoutTake = true;
+    showStatus(`Could not save your take (${e.message}). Press Finish again to see your summary without it.`,
+               { error: true });
+  }
 });
 
 (function frame(now) {

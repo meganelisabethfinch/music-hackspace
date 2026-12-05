@@ -6,12 +6,12 @@ import type { ArtistMatch, Matches, Persona, SessionSettings } from "./data";
 // ---- The session's recording ------------------------------------------------------------------------------
 
 /**
- * Where the session's recording is. The contract with /session: Finish puts an audio URL in /complete's query
- * string as `take` (e.g. /complete?...&take=/media/takes/123.wav). Until /session records, there is none and the
- * page keeps its sample data. To test by hand: add &take=/static/audio/<a file>.wav to the URL.
+ * Where the session's recording is. The contract with /session: Finish saves the take (POST /api/takes) and puts
+ * its URL in /complete's query string as `recording` (e.g. /complete?...&recording=/media/takes/1a2b.wav). With no
+ * recording the page keeps its sample data. (`take` is already the session's id for its backing track.)
  */
 export function takeUrl(search: string): string | null {
-  const t = new URLSearchParams(search).get("take");
+  const t = new URLSearchParams(search).get("recording");
   return t && t.startsWith("/") && !t.startsWith("//") ? t : null;  // same site only
 }
 

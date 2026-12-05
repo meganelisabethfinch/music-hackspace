@@ -1,6 +1,7 @@
 import json
 import os
 import tempfile
+import uuid
 
 from dotenv import load_dotenv
 
@@ -214,6 +215,29 @@ def create_loop():
                 waveformUrl=url_for("waveform", filename=rel(loop.mix_path)))
     app.logger.info("loop %s: %s", loop.id, body)
     return jsonify(body)
+
+
+TAKES_DIR = AUDIO_DIR / "takes"
+MAX_TAKE_BYTES = 64 * 1024 * 1024  # 5 min of mono 16-bit audio at 48 kHz is about 29 MB
+
+
+@app.post("/api/takes")
+def save_take():
+    """The player's recording from /session, as a WAV file in the form field `audio`. Saved in audio/takes/;
+    returns its URL, which Finish hands to /complete as ?recording= (the complete page sends it to /api/analyse)."""
+    if request.content_length and request.content_length > MAX_TAKE_BYTES:
+        return jsonify(error="the recording is too long"), 413
+    upload = request.files.get("audio")
+    if upload is None:
+        return jsonify(error="'audio' file is required"), 400
+    head = upload.stream.read(12)
+    if head[:4] != b"RIFF" or head[8:12] != b"WAVE":
+        return jsonify(error="the recording must be a WAV file"), 415
+    upload.stream.seek(0)
+    TAKES_DIR.mkdir(parents=True, exist_ok=True)
+    name = f"{uuid.uuid4().hex}.wav"
+    upload.save(TAKES_DIR / name)
+    return jsonify(url=url_for("media", filename=f"takes/{name}")), 201
 
 
 def _list_field(name):
