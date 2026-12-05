@@ -1,0 +1,71 @@
+{% extends "base.html" %}
+{% block title %}My sessions · Music Hackspace{% endblock %}
+{% block head %}
+<style>
+  .my-sessions { max-width: 760px; margin: 0 auto; padding: 32px 24px; }
+  .my-sessions h1 { margin: 0 0 4px; font-size: 28px; }
+  .my-sessions .lead { margin: 0 0 24px; color: var(--color-muted); }
+  .saved-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 12px; }
+  .saved {
+    display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 16px;
+    background: var(--color-panel); border: 1px solid var(--color-line); border-radius: var(--radius-panel);
+  }
+  .saved h2 { margin: 0; font-size: 16px; }
+  .saved .meta { margin: 2px 0 0; font-size: 13px; color: var(--color-muted); }
+  .saved .actions { display: flex; gap: 8px; flex: none; }
+  .saved a, .saved button {
+    padding: 8px 16px; border-radius: var(--radius-control); font: inherit; font-size: 14px; font-weight: 600;
+    text-decoration: none; cursor: pointer;
+  }
+  .saved a { background: var(--color-accent); color: var(--color-accent-ink); }
+  .saved button { background: transparent; color: var(--color-muted); border: 1px solid var(--color-line-strong); }
+  .saved button:hover { color: var(--color-ink); }
+  .empty { padding: 32px; text-align: center; color: var(--color-muted); border: 1px dashed var(--color-line-strong);
+           border-radius: var(--radius-panel); }
+  .empty a { color: var(--color-accent); }
+</style>
+{% endblock %}
+{% block content %}
+<main class="my-sessions">
+  <h1>My sessions</h1>
+  <p class="lead">Backing tracks you saved, with their chords and beats, ready to play along to again.</p>
+  {% if sessions %}
+  <ul class="saved-list">
+    {% for s in sessions %}
+    {% set a = s.analysis or {} %}
+    <li class="saved" data-id="{{ s.id }}">
+      <div>
+        <h2>{{ s.title }}</h2>
+        <p class="meta">
+          Saved <time datetime="{{ s.saved_at }}">{{ s.saved_at[:10] }}</time>
+          {% if s.seconds %} · {{ (s.seconds // 60) | int }}:{{ '%02d' % ((s.seconds % 60) | int) }}{% if s.loop %} loop{% endif %}{% endif %}
+          {% if s.section_regions | length > 1 %} · {{ s.section_regions | length }} sections{% endif %}
+          {% if a.key %} · {{ a.key }}{% endif %}
+          {% if a.chords %} · {{ a.chords | rejectattr("label", "equalto", "N") | list | length }} chords{% endif %}
+          {% if a.beats and a.beats.beats %} · beats{% endif %}
+        </p>
+      </div>
+      <div class="actions">
+        <a href="{{ s.open_url }}">Open</a>
+        <button type="button" data-delete="{{ s.id }}">Delete</button>
+      </div>
+    </li>
+    {% endfor %}
+  </ul>
+  {% else %}
+  <p class="empty">No saved sessions yet. In a session, press <strong>Save</strong> to keep its backing track here.
+    <a href="{{ url_for('start') }}">Start a session</a></p>
+  {% endif %}
+</main>
+<script>
+  document.addEventListener("click", async e => {
+    const id = e.target.dataset?.delete;
+    if (!id) return;
+    const title = e.target.closest(".saved").querySelector("h2").textContent;
+    if (!confirm(`Delete "${title}"? Its backing track and analysis are removed.`)) return;
+    const response = await fetch(`/api/sessions/${id}`, { method: "DELETE" });
+    if (response.ok) e.target.closest(".saved").remove();
+    if (!document.querySelector(".saved")) location.reload();  // show the empty state
+  });
+</script>
+{% endblock %}

@@ -1,0 +1,91 @@
+import numpy as np
+import pytest
+import soundfile as sf
+
+from services.loops import generate
+
+from .conftest import SR, FakeBackend
+
+BASE = {"instrument": "guitar", "artists": "Ed Sheeran", "genres": "Pop", "key": "E major", "tempo": 100, "mode": "play"}
+
+
+@pytest.fixture
+def client(out_dir, monkeypatch):
+    import app as app_module
+
+    fake = FakeBackend()
+    monkeypatch.setattr(app_module, "AUDIO_DIR", out_dir)
+    monkeypatch.setattr(app_module.sessions, "prepare_backing", lambda path: None)
+    monkeypatch.setattr(generate, "choose_backend", lambda pref, w: fake)
+    c = app_module.app.test_client()
+    c.fake = fake
+    return c
+
+
+def test_live_transition_inpaints_a_gap_between_the_loops(client, out_dir):
+    first = client.post("/api/loops", json=BASE).get_json()
+    client.fake.calls.clear()
+    r = client.post("/api/transitions", json={"from": first["id"], "artists": "Oasis", "genres": "Rock"})
+    assert r.status_code == 200, r.get_json()
+    t, loop = r.get_json()["transition"], r.get_json()["loop"]
+
+    # The new loop on its own, then one inpaint: a 2-bar gap with 4 bars of context either side.
+    kinds = [c[0] for c in client.fake.calls]
+    assert kinds[0] == "text_to_audio" and kinds[-1] == "inpaint"
+    assert client.fake.calls[-1][1] == [pytest.approx((4 * 2.4, 6 * 2.4))]
+    # Inserted after the old track (8 bars, 19.2 s), not over its end.
+    assert t["bridge"] == {"start": pytest.approx(19.2), "end": pytest.approx(24.0), "bars": [9, 10]}
+    assert t["from"] == first["id"] and t["id"] == loop["id"] and t["switch_at"] == pytest.approx(24.0)
+    assert loop["artists"] == ["Oasis"] and loop["genres"] == ["Rock"]
+    assert t["prompt"].startswith("TrackType: Music, smooth gradual transition, bringing in rock early")
+    assert t["prompt"].endswith("100 BPM, E major")
+
+    folder = out_dir / "loops" / loop["id"]
+    old, _ = sf.read(out_dir / "loops" / first["id"] / "mix.wav", always_2d=True)
+    new, _ = sf.read(folder / "mix.wav", always_2d=True)
+    clip, _ = sf.read(folder / "transition.wav", always_2d=True)
+    hard, _ = sf.read(folder / "transition_nofade.wav", always_2d=True)
+    f, b = round(generate.FADE_SECONDS * SR), round(24.0 * SR)
+    assert len(clip) == len(hard) == len(old) + round(4.8 * SR) + len(new)
+    # Exactly the old and new mixes outside the two short crossfades; the no-fade clip is exact right up to the joins.
+    assert np.allclose(clip[:len(old) - f], old[:-f], atol=1e-4) and np.allclose(clip[b + f:], new[f:], atol=1e-4)
+    assert np.allclose(hard[:len(old)], old, atol=1e-4) and np.allclose(hard[b:], new, atol=1e-4)
+
+    # and it chains
+    again = client.post("/api/transitions", json={"from": loop["id"], "artists": "Frank Sinatra"})
+    assert again.status_code == 200
+
+
+@pytest.mark.parametrize("body,code", [({"from": "0123456789ab"}, 404), ({"from": "../x"}, 400), ({}, 400)])
+def test_live_transition_errors(client, body, code):
+    assert client.post("/api/transitions", json=body).status_code == code
+
+
+def test_longest_silence():
+    from services.loops.live import longest_silence
+
+    sr = 1000
+    audio = np.full((2, 3 * sr), 0.5, np.float32)
+    audio[:, 1000:1700] = 0.001  # 0.7 s quiet
+    assert longest_silence(audio, sr, level=0.5) == pytest.approx(0.7)
+    assert longest_silence(np.full((2, sr), 0.5, np.float32), sr, level=0.5) == 0
+
+
+def test_live_transition_with_a_pause_is_regenerated(client):
+    first = client.post("/api/loops", json=BASE).get_json()
+    client.fake.calls.clear()
+    real, takes = client.fake.inpaint, []
+
+    def pause_first(audio, regions, prompt, seed, cfg=3.0):
+        out = real(audio, regions, prompt, seed, cfg)
+        if not takes:  # the first take stops for a second in the middle of the transition
+            (start, _), = regions
+            a = round((start + 1.0) * SR)
+            out[:, a:a + SR] = 0
+        takes.append(seed)
+        return out
+
+    client.fake.inpaint = pause_first
+    t = client.post("/api/transitions", json={"from": first["id"], "artists": "Oasis"}).get_json()["transition"]
+    assert len(takes) == 2 and takes[0] != takes[1]
+    assert t["timings"]["transition_attempts"] == 2 and not any("pause" in w for w in t["warnings"])

@@ -47,7 +47,7 @@ class FakeBackend:
     @staticmethod
     def _key(prompt):
         m = _KEY_IN_PROMPT.search(prompt)
-        return Key.parse(f"{m.group(1)} {m.group(2)}")
+        return Key.parse(f"{m.group(1)} {m.group(2)}" if m else "C major")  # no prompt (live transitions)
 
     def _phrase(self, prompt, seconds):
         if self.off_key_takes > 0:
@@ -86,3 +86,12 @@ class FakeBackend:
 def out_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(generate, "OUTPUT_DIR", tmp_path)
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def no_demucs(monkeypatch):
+    """The tests use FakeBackend, not the model: never load (or download) demucs. Calls keep all the inpaint
+    changed, as without demucs installed."""
+    from scripts import call_response
+
+    monkeypatch.setattr(call_response, "demucs_available", lambda: False)
