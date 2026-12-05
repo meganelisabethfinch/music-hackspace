@@ -55,6 +55,12 @@ def session_page():
     return render_template("session.html", config=config)
 
 
+@app.route("/loops-test")
+def loops_test():
+    """Dev page: generates a loop from the start page's query string via POST /api/loops and plays it."""
+    return render_template("loops_test.html")
+
+
 @app.route("/complete")
 def complete():
     return render_template("complete.html")
