@@ -9,6 +9,7 @@
   <header class="dials" id="dials" aria-label="Metrics"></header>
 
   <main class="player">
+    {% if loop_info %}<p class="loop-info" title="{{ loop_info.prompt }}">Generated loop <code>{{ loop_info.id }}</code> · {{ loop_info.summary }}</p>{% endif %}
     <div class="timeline">
       <canvas id="timeline" aria-label="Playback timeline: click or drag to seek"></canvas>
     </div>

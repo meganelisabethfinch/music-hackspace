@@ -66,7 +66,14 @@ def session_page():
         "sections": sections,
     }
     sessions.prepare_backing(audio_path(backing))
-    return render_template("session.html", config=config)
+    spec = loop.spec
+    who = ", ".join(spec.style.artists + spec.style.genres) or "no artist or genre"
+    mode = f"call and response, trading {spec.call.bars}s ({spec.call.variations} calls)" if spec.call else "play along"
+    loop_info = {"id": loop.id, "prompt": spec.style.prompt,
+                 "summary": f"{who} · {spec.instrument or 'any instrument'} · {spec.grid.key} · {spec.grid.bpm:g} BPM · "
+                            f"{spec.loop_bars} bars ({loop.seconds:.1f} s) · {mode} · {loop.backend} model · seed {spec.seed}"
+                            + "".join(f" · ⚠ {w}" for w in loop.warnings)}
+    return render_template("session.html", config=config, loop_info=loop_info)
 
 
 @app.route("/loops-test")
