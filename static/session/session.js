@@ -92,7 +92,7 @@ class Timeline {
       const xt = t ? this.xAt(t.start + offset) : x1;
       ctx.fillStyle = colors.raised;
       ctx.fillRect(x0, y + 2, xt - x0, strip - 4);
-      label(`Section ${letter(i)}`, x0, xt, colors.muted);
+      label(section.label ?? `Section ${letter(i)}`, x0, xt, colors.muted);
       if (t) {
         ctx.save();
         ctx.fillStyle = colors.past;
@@ -101,7 +101,7 @@ class Timeline {
         ctx.globalAlpha = 0.3;
         ctx.fillRect(xt, y + 2, x1 - xt, strip - 4);
         ctx.restore();
-        label(`→ ${letter(i + 1)}`, xt, x1, colors.ink);
+        label(t.label ?? `→ ${letter(i + 1)}`, xt, x1, colors.ink);
         ctx.strokeStyle = colors.lineStrong;
         ctx.setLineDash([3, 3]);
         ctx.beginPath(); ctx.moveTo(xt + 0.5, 0); ctx.lineTo(xt + 0.5, y + strip); ctx.stroke();
@@ -382,6 +382,145 @@ function describeLoop(d) {
   el.hidden = false;
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// Live transitions ("Next section"): POST /api/transitions makes a new loop in the chosen style, and a clip
+// [this track exactly as heard][the transition, inpainted between them][one pass of the new loop]. When it
+// is ready the page switches to the clip at the same position (or, if the transition is already behind, at the
+// next repeat), then loops the new loop. One <audio> element, so there can be a tiny gap at each switch.
+// ---------------------------------------------------------------------------------------------------------
+let currentLoop = null;
+let nextUp = null;   // { phase: "armed" | "clip", transition, loop, switched }
+const nextForm = document.getElementById("next-section");
+const nextStatus = document.getElementById("next-section-status");
+const nowEl = document.getElementById("now-playing");
+const nowNext = document.getElementById("now-next");
+
+const styleName = d => [...(d.artists || []), ...(d.genres || [])].join(" · ") || "the next section";
+function setNowPlaying(d) {
+  if (!nowEl) return;
+  document.getElementById("now-artist").textContent = d.artists?.length ? d.artists.join(", ") : "–";
+  document.getElementById("now-genre").textContent = d.genres?.length ? d.genres.join(", ") : "–";
+  document.getElementById("now-key").textContent = d.key;
+  document.getElementById("now-bpm").textContent = d.bpm;
+  nowEl.hidden = false;
+}
+function setNext(text) {
+  if (!nowNext) return;
+  nowNext.textContent = text || "";
+  nowNext.hidden = !text;
+}
+
+nextForm?.addEventListener("submit", async e => {
+  e.preventDefault();
+  if (!currentLoop || nextUp) return;
+  const fields = Object.fromEntries([...new FormData(nextForm)].filter(([, v]) => String(v).trim() !== ""));
+  const button = nextForm.querySelector("button");
+  button.disabled = true;
+  const started = Date.now();
+  const tick = () => { nextStatus.textContent = `Generating the next section… ${Math.floor((Date.now() - started) / 1000)} s`; };
+  tick();
+  const timer = setInterval(tick, 250);
+  try {
+    const response = await fetch("/api/transitions", {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ from: currentLoop.id, ...fields }),
+    });
+    const d = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(d.error || `request failed (${response.status})`);
+    nextUp = { phase: "armed", transition: d.transition, loop: d.loop, switched: false };
+    const warn = d.transition.warnings.length ? ` ⚠ ${d.transition.warnings.join(" ")}` : "";
+    const at = audio.currentTime, bridgeAt = d.transition.bridge.start;
+    if (at < bridgeAt - 0.5) {  // the transition is still ahead in this pass: switch now, same position
+      nextStatus.textContent = `Ready.${warn}`;
+      playClip(at);
+    } else if (audio.paused) {
+      nextStatus.textContent = `Ready. Press Play to hear the transition.${warn}`;
+      playClip(0);
+    } else {  // already in (or past) the transition bars: switch at the next repeat
+      audio.loop = false;
+      nextStatus.textContent = `Ready: the transition comes after this pass.${warn}`;
+      setNext(`Next: ${styleName(d.loop)} · ${d.loop.key} · ${d.loop.bpm} BPM`);
+    }
+  } catch (err) {
+    nextStatus.textContent = `Could not make the next section: ${err.message}`;
+    button.disabled = false;
+  } finally {
+    clearInterval(timer);
+  }
+});
+
+function swapTo(url, loop, at = 0) {
+  const wasPlaying = !audio.paused || audio.ended;
+  audio.loop = loop;
+  audio.src = url;
+  playhead.laps = 0;
+  playhead.last = at;
+  audio.addEventListener("loadedmetadata", () => {
+    if (at) audio.currentTime = at;
+    timeline.setPeriod(loop ? audio.duration : null);
+  }, { once: true });
+  metronome.reset();
+  if (wasPlaying) audio.play();
+}
+
+// Chords, beats and the key line belong to one track: clear them when switching.
+function clearAnalysis() {
+  timeline.setSections([]);
+  timeline.setBeats([]);
+  metronome.setBeats([]);
+  Object.assign(keyLine, { regions: [], keys: [], whole: null, meters: [], extra: "", shown: null });
+  chordsShown = false;
+}
+
+function playClip(at) {
+  const t = nextUp.transition, b = t.bridge;
+  nextUp.phase = "clip";
+  swapTo(t.clip_url, false, at);
+  clearAnalysis();
+  timeline.setStructure(
+    [{ start: 0, end: t.switch_at, label: styleName(currentLoop) }, { start: t.switch_at, end: t.seconds, label: styleName(nextUp.loop) }],
+    [{ start: b.start, end: b.end, label: `→ ${styleName(nextUp.loop)}` }],
+  );
+  fetch(`/api/waveform/${t.clip_url.replace(/^\/media\//, "")}`).then(r => r.json()).then(w => timeline.setWaveform(w));
+}
+
+function playNewLoop() {
+  const d = nextUp.loop;
+  nextUp = null;
+  currentLoop = d;
+  swapTo(d.audioUrl, true);
+  clearAnalysis();
+  timeline.setStructure(d.section_regions, d.transition_regions);
+  timeline.setTurns([...(d.call_regions ?? []).map(r => ({ ...r, kind: "call" })),
+                     ...(d.gap_regions ?? []).map(r => ({ ...r, kind: "you" }))].sort((a, b) => a.start - b.start));
+  fetch(d.waveformUrl).then(r => r.json()).then(w => timeline.setWaveform(w));
+  loadHarmony(d).then(() => analysis.beats && loadBeats(d));
+  setNowPlaying(d);
+  setNext("");
+  nextStatus.textContent = "";
+  nextForm.querySelector("button").disabled = false;
+}
+
+// On "ended": true if a transition took over (so the session keeps going).
+function advanceTransition() {
+  if (!nextUp) return false;
+  if (nextUp.phase === "armed") playClip(0); else playNewLoop();
+  return true;
+}
+
+// During the clip: count down to the transition, and switch the top bar when the new section starts.
+function updateTransitionInfo() {
+  if (nextUp?.phase !== "clip") return;
+  const t = audio.currentTime, tr = nextUp.transition, name = styleName(nextUp.loop);
+  if (t >= tr.switch_at) {
+    if (!nextUp.switched) { nextUp.switched = true; setNowPlaying(nextUp.loop); setNext(""); }
+  } else if (t >= tr.bridge.start) {
+    setNext(`Transitioning to ${name} · new section in ${Math.ceil(tr.switch_at - t)} s`);
+  } else {
+    setNext(`Transition to ${name} in ${Math.ceil(tr.bridge.start - t)} s`);
+  }
+}
+
 // START's settings (mode=play|call): one seamless loop from /api/loops, played on repeat, with the call and
 // "you" bars marked on the timeline.
 // A loop (from /api/loops, or a saved one) plays on repeat, with its sections, transitions and call / "you"
@@ -411,6 +550,9 @@ async function loadLoop() {
     if (!response.ok) throw new Error(d.error || `request failed (${response.status})`);
     applyLoop({ ...d, loop: true });
     // describeLoop(d);  // debugging details about the loop; hidden for now
+    currentLoop = d;
+    setNowPlaying(d);
+    if (nextForm) nextForm.hidden = false;
     return d;
   } catch (e) {
     loading.hide();
@@ -878,10 +1020,12 @@ audio.addEventListener("play", () => {
 });
 audio.addEventListener("pause", () => metronome.reset());
 audio.addEventListener("pause", () => {  // also fires when the track ends
+  if (audio.ended && nextUp) return;  // a live transition is taking over: keep the mic on
   playButton.textContent = "Play"; playButton.ariaLabel = "Play";
   stopMicrophone();
 });
 audio.addEventListener("ended", () => {
+  if (advanceTransition()) return;  // a live transition took over: the session keeps going
   stopMicrophone();
   finishButton.classList.add("ready");  // at the end of a track the next step is the summary (a loop never ends)
 });
@@ -927,6 +1071,7 @@ finishButton.addEventListener("click", () => {
 });
 
 (function frame(now) {
+  updateTransitionInfo();
   micScope.update(now ?? performance.now());
   playhead.update();
   timeline.setTime(playhead.time);
