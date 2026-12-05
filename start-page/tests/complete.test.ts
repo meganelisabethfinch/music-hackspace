@@ -43,3 +43,53 @@ describe("placeholder data", () => {
     }
   });
 });
+
+// Who to jam with next (analyse.ts): the session's recording, the simulated players and the path's story.
+import { analyseForm, instrumentOf, pathStory, personasFor, sharedTag, takeUrl, type Analysis } from "../src/complete/analyse";
+
+describe("who to jam with next", () => {
+  it("takes the recording only from this site", () => {
+    expect(takeUrl("?key=D+dorian&take=/media/takes/1.wav")).toBe("/media/takes/1.wav");
+    expect(takeUrl("?take=https://evil.example/x.wav")).toBeNull();
+    expect(takeUrl("?take=//evil.example/x.wav")).toBeNull();
+    expect(takeUrl("?key=C+major")).toBeNull();
+  });
+
+  it("sends the session's settings to /api/analyse, with its first artist as the hero", () => {
+    const f = analyseForm(new Blob(["x"]), { instrument: "guitar", key: "D dorian", tempo: 100, artists: ["Miles Davis", "Bill Evans"], genres: ["Jazz"], mode: "play" });
+    expect(f.get("key")).toBe("D dorian");
+    expect(f.get("tempo")).toBe("100");
+    expect(f.get("instrument")).toBe("guitar");
+    expect(f.get("artists")).toBe("Miles Davis,Bill Evans");
+    expect(f.get("hero")).toBe("Miles Davis");
+    expect(f.get("genres")).toBe("Jazz");
+    const bare = analyseForm(new Blob(["x"]), { instrument: "other", key: null, tempo: null, artists: [], genres: [], mode: null });
+    expect([...bare.keys()]).toEqual(["audio"]);
+  });
+
+  it("gives every artist one stable, unique player", () => {
+    const artists = ["A", "B", "C", "D", "E"].map(name => ({ name, tags: [] }));
+    const p = personasFor(artists, "guitar");
+    expect(new Set(Object.values(p).map(x => x.name)).size).toBe(5);
+    expect(personasFor(artists, "guitar")).toEqual(p);
+    expect(instrumentOf(["jazz", "jazz piano"], "guitar")).toBe("Keys");
+    expect(instrumentOf(["jazz"], "guitar")).toBe("Guitar");
+  });
+
+  it("tells the path as keeps / adds, from what you played to the hero", () => {
+    expect(sharedTag(["blues", "electric guitar"], ["blues rock", "jam band"])).toBe("blues");
+    const a = {
+      your_style: { tags: [{ tag: "guitar", weight: 1, source: "instrument" }, { tag: "blues", weight: 0.6, source: "notes" }, { tag: "mellow", weight: 0.3, source: "sound" }] },
+      journey: { hero: "Miles Davis", steps: [
+        { name: "X", tags: ["blues rock"], learn: [{ tag: "southern rock", kind: "style" }], is_hero: false },
+        { name: "Y", tags: ["jazz fusion"], learn: [{ tag: "jazz fusion", kind: "style" }], is_hero: false },
+        { name: "Miles Davis", tags: ["trumpet", "cool jazz"], learn: [{ tag: "cool jazz", kind: "style" }, { tag: "bebop", kind: "style" }], is_hero: true },
+      ] },
+    } as unknown as Analysis;
+    const s = pathStory(a)!;
+    expect(s.you).toEqual(["blues", "mellow"]);
+    expect(s.goal).toEqual(["cool jazz", "bebop", "trumpet"]);
+    expect(s.steps[0]).toEqual({ keep: "blues", add: "southern rock", first: true });
+    expect(s.steps[1]).toEqual({ keep: undefined, add: "jazz fusion", first: false });
+  });
+});
