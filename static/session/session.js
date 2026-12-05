@@ -234,8 +234,44 @@ const loading = {
   },
 };
 
+// A line saying which loop was generated, from POST /api/loops's response (hover for the prompt).
+function describeLoop(d) {
+  const el = document.getElementById("loop-info");
+  const who = [config.loop.artists, config.loop.genres].filter(Boolean).join(", ") || "no artist or genre";
+  const s = [who, d.instrument || "any instrument", d.key, `${d.bpm} BPM`, `${d.bars} bars (${d.seconds.toFixed(1)} s)`,
+    d.trading_bars ? `call and response, trading ${d.trading_bars} bars (${d.call_regions.length} calls)` : "play along",
+    `${d.backend} model`, `seed ${d.seed}`, ...d.warnings.map(w => `⚠ ${w}`)];
+  el.textContent = `Generated loop ${d.id} · ${s.join(" · ")}`;
+  el.title = d.prompts.backing;
+  el.hidden = false;
+}
+
+// START's settings (mode=play|call): one seamless loop from /api/loops, played on repeat, with the call and
+// "you" bars marked on the timeline.
+async function loadLoop() {
+  loading.show(config.loop.mode === "call" ? "Generating your loop and calls" : "Generating your loop",
+               "The first loop also loads the model.");
+  try {
+    const response = await fetch("/api/loops", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(config.loop),
+    });
+    const d = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(d.error || `request failed (${response.status})`);
+    audio.loop = true;
+    timeline.setSections([...d.call_regions.map(r => ({ ...r, label: `call ${r.variation + 1}` })),
+                          ...d.gap_regions.map(r => ({ ...r, label: "you" }))]);
+    describeLoop(d);
+    return d;
+  } catch (e) {
+    loading.hide();
+    showStatus(`Could not generate the loop: ${e.message}`, { error: true });
+    return null;
+  }
+}
+
 async function loadTrack() {
   if (config.track) return config.track;
+  if (config.loop) return loadLoop();
   const gen = config.generate;
   if (!gen) {
     showStatus('No backing track yet. <a href="/start">Start a session</a> to generate one.', { html: true });
@@ -270,6 +306,7 @@ const audio = new Audio();
 audio.preload = "auto";
 const timeline = new Timeline(document.getElementById("timeline"));
 const playButton = document.getElementById("play");
+const finishButton = document.getElementById("finish");
 const clock = document.getElementById("clock");
 const micScope = new MicScope(document.getElementById("mic-scope"), document.getElementById("mic-scope-hint"));
 let track = null;
@@ -313,7 +350,8 @@ async function loadHarmony(t) {
     const h = await (await fetch(t.harmonyUrl)).json();
     const parts = [];
     if (h.key) parts.push(`Key <strong>${h.key}</strong>`);
-    if (h.chords) {
+    // A loop's call/"you" regions already mark the timeline; they take precedence over the chords.
+    if (h.chords && !timeline.sections.length) {
       const chords = h.chords.filter(c => c.label !== "N");
       timeline.setSections(chords);
       timeline.draw();
@@ -443,12 +481,24 @@ playButton.addEventListener("click", togglePlay);
 document.addEventListener("keydown", e => {
   if (e.code === "Space" && e.target === document.body) { e.preventDefault(); togglePlay(); }
 });
-audio.addEventListener("play", () => { playButton.textContent = "Pause"; playButton.ariaLabel = "Pause"; });
+audio.addEventListener("play", () => {
+  playButton.textContent = "Pause"; playButton.ariaLabel = "Pause";
+  finishButton.disabled = false;
+});
 audio.addEventListener("pause", () => {  // also fires when the track ends
   playButton.textContent = "Play"; playButton.ariaLabel = "Play";
   stopMicrophone();
 });
-audio.addEventListener("ended", stopMicrophone);
+audio.addEventListener("ended", () => {
+  stopMicrophone();
+  finishButton.classList.add("ready");  // at the end of a track the next step is the summary (a loop never ends)
+});
+
+// Finish: on to /complete with the session's settings as they are in the URL (file, key, tempo, artists, ...).
+finishButton.addEventListener("click", () => {
+  audio.pause();
+  location.href = `/complete${location.search}`;
+});
 
 (function frame(now) {
   micScope.update(now ?? performance.now());

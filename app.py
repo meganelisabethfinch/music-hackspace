@@ -13,6 +13,7 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, sen
 from werkzeug.security import safe_join  # noqa: E402
 
 from services import harmony  # noqa: E402
+from services import loops  # noqa: E402
 from services import session as sessions  # noqa: E402
 from services import stable_audio  # noqa: E402
 
@@ -68,7 +69,8 @@ def track_info(filename: str) -> dict:
 def session_page():
     """The backing track comes from one of:
     - ?file=<name>: a file already in audio/ (for testing without generating);
-    - ?prompt=...&duration=...: what START sends; the page asks /api/generate for it once it has loaded.
+    - START's settings with ?mode=play|call: the page asks /api/loops for a seamless loop once it has loaded;
+    - ?prompt=...&duration=... without a mode: the page asks /api/generate for one full-length track.
     """
     args = request.args
     instrument = args.get("instrument", "other").lower()
@@ -76,17 +78,50 @@ def session_page():
         "instrument": instrument,
         "track": track_info(args["file"]) if args.get("file") else None,
         "generate": None,
+        "loop": None,
     }
-    if not config["track"] and args.get("prompt"):
+    if not config["track"] and args.get("mode"):
+        config["loop"] = args.to_dict()  # posted as is to /api/loops
+    elif not config["track"] and args.get("prompt"):
         requested = args.get("duration", 60, type=float)
         duration = min(requested, stable_audio.max_duration())
         config["generate"] = {"prompt": args["prompt"], "duration": duration, "requested": requested}
     return render_template("session.html", config=config)
 
 
+@app.route("/loops-test")
+def loops_test():
+    """Dev page: generates a loop from the start page's query string via POST /api/loops and plays it."""
+    return render_template("loops_test.html")
+
+
 @app.route("/complete")
 def complete():
-    return render_template("complete.html")
+    """After /session: Finish brings the session's settings here, as they were in its URL (file, key, tempo,
+    artists, ...). The page is a React app in start-page/ (templates/complete.html is generated); it gets this
+    data as JSON. The session's results are placeholders on the page for now (start-page/src/complete/placeholder.ts)."""
+    args = request.args
+    instrument = args.get("instrument", "other").lower()
+
+    def split(name):
+        return [v for v in args.get(name, "").split(",") if v]
+
+    page = {
+        "session": {
+            "instrument": instrument,
+            "key": args.get("key"),
+            "tempo": args.get("tempo", type=float),
+            "artists": split("artists"),
+            "genres": split("genres"),
+            "mode": args.get("mode"),
+        },
+        "metrics": [{**m, **SESSION_METRICS[m["name"]]}
+                    for m in sessions.metric_descriptions(list(SESSION_METRICS), instrument=instrument)],
+        # The same settings again; with ?file= the session reuses its track instead of generating a new one.
+        "replayUrl": url_for("session_page", **args) if args.get("file") or args.get("prompt") else None,
+        "startUrl": url_for("start"),
+    }
+    return render_template("complete.html", page=page)
 
 
 @app.route("/media/<path:filename>")
@@ -157,6 +192,28 @@ def generate():
         return jsonify(error=str(e)), 502
 
     return jsonify(url=url_for("media", filename=filename), **track_info(filename))
+
+
+@app.post("/api/loops")
+def create_loop():
+    """One seamless backing loop (plus a call layer in call mode) from the start page's sessionParams.
+    JSON: prompt, instrument, artists, genres, key, tempo, mode (play|call), bars (1|2|4), seed, backend."""
+    data = request.get_json(silent=True) or {}
+    try:
+        spec = loops.spec_from_params(data)
+        loop = loops.generate_loop(spec, preference=data.get("backend"), out_dir=AUDIO_DIR / "loops")
+    except loops.LoopError as e:
+        return jsonify(error=str(e)), 400
+    except Exception as e:  # model or API failure
+        app.logger.exception("loop generation failed")
+        return jsonify(error=f"generation failed: {e}"), 502
+    rel = lambda p: Path(os.path.relpath(p, AUDIO_DIR)).as_posix()  # noqa: E731
+    body = loop.to_json(lambda p: url_for("media", filename=rel(p)))
+    # What the session player needs: it plays the mix; the chord metrics analyse the backing stem (no call layer).
+    body.update(track_info(rel(loop.backing_path)), audioUrl=body["mix_url"],
+                waveformUrl=url_for("waveform", filename=rel(loop.mix_path)))
+    app.logger.info("loop %s: %s", loop.id, body)
+    return jsonify(body)
 
 
 def _list_field(name):
