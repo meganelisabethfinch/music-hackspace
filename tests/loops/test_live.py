@@ -37,6 +37,7 @@ def test_live_transition_inpaints_a_gap_between_the_loops(client, out_dir):
     assert t["bridge"] == {"start": pytest.approx(19.2), "end": pytest.approx(24.0), "bars": [9, 10]}
     assert t["from"] == first["id"] and t["id"] == loop["id"] and t["switch_at"] == pytest.approx(24.0)
     assert loop["artists"] == ["Oasis"] and loop["genres"] == ["Rock"]
+    assert "from Ed Sheeran, Pop into Oasis, Rock" in t["prompt"]
 
     folder = out_dir / "loops" / loop["id"]
     old, _ = sf.read(out_dir / "loops" / first["id"] / "mix.wav", always_2d=True)

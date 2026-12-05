@@ -1,11 +1,14 @@
-"""Live transitions: while a loop (or a multi-section track) plays, move to a new loop in another style.
+"""Live transitions: while loop A (a loop or a multi-section track) plays, move to a new loop B in another style.
 
-1. The new loop is made on its own (generate._render, one section), so it is fully the new style and is saved like
-   any loop (a live transition can start from it next).
-2. The transition is inserted between them: the model gets [end of the old track][`bars` of silence][start of the
-   new loop] (CONTEXT_BARS either side) and inpaints the silence, so it leads out of one into the other.
-3. The clip the page plays: [old track exactly as heard][transition][one pass of the new loop exactly as its
-   mix.wav]. The page can switch to it at the same position, and loop the new mix after it.
+The approach: A and B are both finished loops; we generate a transition that smoothly shifts from A to B.
+1. B is made on its own (generate._render, one section), so it is fully the new style and is saved like any loop
+   (a live transition can start from it next).
+2. The transition is generated between them by Stable Audio inpainting: the model gets [the end of A][the gap,
+   `bars` long][the start of B] (CONTEXT_BARS either side) and regenerates only the gap, from a prompt asking for
+   a transition from A's style into B's (transition_prompt). The gap holds A's last bars, not silence: silence
+   leaks into the context and the model starts the transition with a pause.
+3. The clip the page plays: [A exactly as heard][transition][one pass of B exactly as its mix.wav]. The page can
+   switch to it at the same position, and loop B after it.
    Each join gets a FADE_SECONDS crossfade with the model's own render either side of the gap (it is continuous
    across the gap's edges); transition_nofade.wav is the same clip with hard cuts, to compare by ear.
 """
@@ -98,6 +101,18 @@ def mix_scale(backing: np.ndarray, mix: np.ndarray, calls: List[Region], sr: int
     return float((b * m).sum() / denom) if denom > 0 else 1.0
 
 
+def _style_name(spec) -> str:
+    return ", ".join([*spec.style.artists, *spec.style.genres]) or "the current groove"
+
+
+def transition_prompt(a, b) -> str:
+    """The transition's prompt: a smooth shift from A's style into B's, ending in B's tempo and key (the prompt
+    guide: prompts work best when plausible given the surrounding context)."""
+    return (f"TrackType: Music, a smooth transition from {_style_name(a)} into {_style_name(b)}, the groove "
+            f"gradually shifting from one style into the other, instrumental, no lead melody, "
+            f"{b.grid.bpm:g} BPM, {b.grid.key}")
+
+
 @dataclass
 class LiveTransition:
     from_id: str
@@ -162,13 +177,16 @@ def live_transition(data: dict, out_dir: Optional[Path] = None) -> LiveTransitio
     gap = gen._samples(bars * bar, sr)  # at the old tempo
     region = Region(old_seconds, old_seconds + gap / sr, (total_bars + 1, total_bars + bars))
 
-    # 2. Inpaint the silence in [end of old][silence][start of new], with the new style's prompt.
+    # 2. Inpaint the gap in [end of A][gap][start of B], asking for a transition from A into B.
     t = time.perf_counter()
     context = gen._samples(gen.CONTEXT_BARS * bar, sr)
     before = old_backing[:, np.arange(n1 - context, n1) % n1]  # wraps round if the old track is short
     after = new_backing[:, np.arange(context) % new_backing.shape[1]]
-    window = np.concatenate([before, np.zeros((channels, gap), np.float32), after], axis=1)
-    out = backend.inpaint(window, [(context / sr, (context + gap) / sr)], new_spec.style.prompt,
+    # The gap is regenerated whatever it holds; A's last bars, as silence there makes the model start with a pause.
+    filler = old_backing[:, np.arange(n1 - gap, n1) % n1]
+    window = np.concatenate([before, filler, after], axis=1)
+    prompt = transition_prompt(old_spec, new_spec)
+    out = backend.inpaint(window, [(context / sr, (context + gap) / sr)], prompt,
                           new_spec.seed + 3, gen.TRANSITION_CFG)
     timings["transition"] = time.perf_counter() - t
 
@@ -190,7 +208,7 @@ def live_transition(data: dict, out_dir: Optional[Path] = None) -> LiveTransitio
     clip_path = gen._save(folder_new / "transition.wav", np.clip(clip, -1.0, 1.0), sr)
     gen._save(folder_new / "transition_nofade.wav", np.clip(hard, -1.0, 1.0), sr)
 
-    result = LiveTransition(prev_id, new_loop, clip_path, old_seconds, region, new_spec.style.prompt,
+    result = LiveTransition(prev_id, new_loop, clip_path, old_seconds, region, prompt,
                             warnings + new_loop.warnings, timings)
     (Path(clip_path).parent / "transition.json").write_text(json.dumps(result.to_json()))
     return result
