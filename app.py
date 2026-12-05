@@ -1,6 +1,8 @@
 import json
 import os
+import re
 import tempfile
+import threading
 
 from dotenv import load_dotenv
 
@@ -62,6 +64,7 @@ def track_info(filename: str) -> dict:
         "audioUrl": url_for("media", filename=filename),
         "waveformUrl": url_for("waveform", filename=filename),
         "harmonyUrl": url_for("harmony_of", filename=filename),
+        "beatsUrl": url_for("beats_of", filename=filename),
     }
 
 
@@ -141,11 +144,41 @@ def waveform(filename):
     return jsonify(sessions.waveform_peaks(audio_path(filename), start, end))
 
 
+def _section_ranges():
+    """?sections=0-12,16-28 (seconds) -> [(0, 12), (16, 28)]; raises ValueError on a bad range."""
+    ranges = []
+    for part in filter(None, request.args.get("sections", "").split(",")):
+        start, end = (float(x) for x in part.split("-"))
+        ranges.append((start, end))
+    return ranges
+
+
+@app.get("/api/beats/<path:filename>")
+def beats_of(filename):
+    """Beats and bar lines of a backing track (madmom): {beats: [{time, beat}], sections: [{start, end,
+    beats_per_bar, bpm}]}, beat 1 being a bar line; null if madmom is not installed. Optional ?sections=0-12,16-28:
+    each range (s) gets its own time signature and tempo."""
+    path = audio_path(filename)
+    try:
+        ranges = _section_ranges()
+    except ValueError:
+        return jsonify(error="bad sections; use start-end in seconds, comma-separated"), 400
+    return jsonify(harmony.beats(path, ranges))
+
+
 @app.get("/api/harmony/<path:filename>")
 def harmony_of(filename):
-    """Key and chords of a backing track: {key, chords: [{start, end, label}], available}. key or chords is
-    null when the package that estimates it (madmom, or essentia for the key) is not installed."""
-    return jsonify(**harmony.analyse(audio_path(filename)), available=harmony.available())
+    """Key and chords of a backing track: {key, chords: [{start, end, label}], section_keys, available}. key or
+    chords is null when the package that estimates it (madmom, or essentia for the key) is not installed.
+    Optional ?sections=0-12,16-28: time ranges (s) to estimate a key for separately; section_keys has one key (or
+    null) per range, in order."""
+    path = audio_path(filename)
+    try:
+        ranges = _section_ranges()
+    except ValueError:
+        return jsonify(error="bad sections; use start-end in seconds, comma-separated"), 400
+    return jsonify(**harmony.analyse(path), section_keys=harmony.section_keys(path, ranges) if ranges else None,
+                   available=harmony.available())
 
 
 @app.post("/api/metrics/sessions")
@@ -194,11 +227,43 @@ def generate():
     return jsonify(url=url_for("media", filename=filename), **track_info(filename))
 
 
+# Loops by take (one per press of START): a repeated request for a take, such as a page refresh, gets the same
+# loop back instead of a new one. Saved as the response JSON, so it survives a server restart.
+LOOP_TAKES_DIR = AUDIO_DIR / "loops" / "takes"
+_take_locks: dict = {}
+_take_locks_guard = threading.Lock()
+
+
+def _take_lock(take: str) -> threading.Lock:
+    with _take_locks_guard:
+        return _take_locks.setdefault(take, threading.Lock())
+
+
 @app.post("/api/loops")
 def create_loop():
     """One seamless backing loop (plus a call layer in call mode) from the start page's sessionParams.
-    JSON: prompt, instrument, artists, genres, key, tempo, mode (play|call), bars (1|2|4), seed, backend."""
+    JSON: prompt, instrument, artists, genres, key, tempo, mode (play|call), bars (1|2|4), seed, backend,
+    take (optional: one id per press of START; repeating a take returns its loop instead of generating again)."""
     data = request.get_json(silent=True) or {}
+    take = re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("take", "")))[:32]
+    if not take:
+        return _create_loop(data)
+    saved = LOOP_TAKES_DIR / f"{take}.json"
+    with _take_lock(take):  # a refresh while the take is generating waits for it, then reuses it
+        if saved.is_file():
+            body = json.loads(saved.read_text())
+            path = safe_join(str(AUDIO_DIR), body.get("file", ""))
+            if path and Path(path).is_file():  # otherwise its files were deleted: generate a new loop
+                harmony.prepare(path)
+                return jsonify(body)
+        response = _create_loop(data)
+        if response.status_code == 200:
+            LOOP_TAKES_DIR.mkdir(parents=True, exist_ok=True)
+            saved.write_text(json.dumps(response.get_json()))
+        return response
+
+
+def _create_loop(data: dict):
     try:
         spec = loops.spec_from_params(data)
         loop = loops.generate_loop(spec, preference=data.get("backend"), out_dir=AUDIO_DIR / "loops")

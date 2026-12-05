@@ -1,4 +1,4 @@
-"""Plain data for a session loop: key, tempo grid, call-and-response pattern, and the finished loop."""
+"""Plain data for a session loop: key, tempo grid, call-and-response pattern, sections, and the finished loop."""
 from dataclasses import dataclass, field
 from typing import List, Optional, Tuple
 
@@ -8,6 +8,7 @@ _ALIASES = {"C#": 1, "D#": 3, "Gb": 6, "G#": 8, "A#": 10, "Cb": 11, "B#": 0, "E#
 
 TRADING_BARS = (1, 2, 4)
 MAX_LOOP_SECONDS = 110.0  # the model tops out around 120 s; keep headroom
+MAX_SECTIONS = 4          # different sections in one track (each is generated separately); then the track repeats
 
 
 class LoopError(ValueError):
@@ -122,16 +123,34 @@ class LoopSpec:
     call: Optional[CallPattern] = None  # None = play-along mode, backing only
     bars: int = 8  # loop length when there is no call; with a call the loop is one call cycle
     seed: Optional[int] = None
+    # Sections: each is its own loop (a steady groove, own seed) repeated for section_bars, and each joins the
+    # next (the last joins the first) through an inpainted transition. 1 = a single loop, no transitions.
+    sections: int = 1
+    section_bars: Optional[int] = None  # a multiple of loop_bars; None = loop_bars
 
     @property
     def loop_bars(self) -> int:
+        """One section's loop (the unit that is generated)."""
         return self.call.cycle_bars if self.call else self.bars
+
+    @property
+    def bars_per_section(self) -> int:
+        return self.section_bars or self.loop_bars
+
+    @property
+    def total_bars(self) -> int:
+        return self.sections * self.bars_per_section
 
     @property
     def seconds(self) -> float:
         return self.grid.seconds(self.loop_bars)
 
     def validate(self) -> None:
+        if not 1 <= self.sections <= MAX_SECTIONS:
+            raise LoopError(f"sections must be 1-{MAX_SECTIONS}, got {self.sections}")
+        if self.bars_per_section % self.loop_bars:
+            raise LoopError(f"section length {self.bars_per_section} bars is not a whole number of "
+                            f"{self.loop_bars}-bar loops")
         if self.seconds > MAX_LOOP_SECONDS:
             raise LoopError(f"loop would be {self.seconds:.0f} s ({self.loop_bars} bars at {self.grid.bpm:g} BPM); "
                             f"the limit is {MAX_LOOP_SECONDS:.0f} s. Use fewer bars or a faster tempo.")
@@ -167,6 +186,8 @@ class Loop:
     call_path: Optional[str] = None
     calls: List[Region] = field(default_factory=list)
     gaps: List[Region] = field(default_factory=list)
+    sections: List[Region] = field(default_factory=list)     # variation = section index (0-based)
+    transitions: List[Region] = field(default_factory=list)  # inpainted joins; the last one leads back to the start
     prompts: dict = field(default_factory=dict)
     check: LoopCheck = field(default_factory=LoopCheck)
     warnings: List[str] = field(default_factory=list)
@@ -176,7 +197,8 @@ class Loop:
         s = self.spec
         return {
             "id": self.id, "backend": self.backend, "seed": s.seed,
-            "bpm": s.grid.bpm, "key": str(s.grid.key), "bars": s.loop_bars, "seconds": round(self.seconds, 4),
+            "bpm": s.grid.bpm, "key": str(s.grid.key), "bars": s.total_bars, "seconds": round(self.seconds, 4),
+            "loop_bars": s.loop_bars, "section_bars": s.bars_per_section,
             "bar_seconds": s.grid.bar_seconds, "instrument": s.instrument,
             "trading_bars": s.call.bars if s.call else None,
             "backing_url": url_for_path(self.backing_path),
@@ -184,6 +206,8 @@ class Loop:
             "mix_url": url_for_path(self.mix_path),
             "call_regions": [r.to_json() for r in self.calls],
             "gap_regions": [r.to_json() for r in self.gaps],
+            "section_regions": [r.to_json() for r in self.sections],
+            "transition_regions": [r.to_json() for r in self.transitions],
             "prompts": self.prompts, "check": self.check.to_json(), "warnings": self.warnings,
             "timings": {k: round(v, 2) for k, v in self.timings.items()},
         }

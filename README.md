@@ -83,7 +83,12 @@ remove its line from `requirements.txt`, and the app skips what it provides rath
 - madmom is installed from GitHub, as its PyPI release doesn't build on Python 3.10+. To use your own
   clone instead, fetch its models and install it in editable mode:
   `git -C /path/to/madmom submodule update --init`, then `python -m pip install -e /path/to/madmom`.
-- `GET /api/harmony/<file>` returns `{key, chords: [{start, end, label}], available}`. The first request
+- `GET /api/harmony/<file>` returns `{key, chords: [{start, end, label}], section_keys, available}`. With
+  `?sections=0-12,16-28,...` (seconds) it also estimates a key for each of those ranges on its own
+  (`section_keys`, one per range); `/session` sends each section without its transition.
+- `GET /api/beats/<file>` (madmom only; `null` without it) returns `{beats: [{time, beat}], sections: [{start, end,
+  beats_per_bar, bpm}]}`, beat 1 being a bar line. With `?sections=...` the beats are decoded separately per range,
+  so each section gets its own time signature (3/4 or 4/4) and tempo. `/session` draws them on the timeline. The first request
   for a track takes a few seconds (about 10 s more while madmom loads its models); the result is cached.
 
 ### 3. Run
@@ -131,16 +136,21 @@ Tracks are saved in `audio/` (git-ignored). `duration` is capped to what the bac
 
 ### `POST /api/loops`
 
-One seamless backing loop from the start page's settings (the same fields as `sessionParams()` in `start-page/src/lib/jam.ts`). In call mode the loop also has **calls**: the player's own instrument plays a phrase, then the band plays on alone for the same length while the player answers. Several different calls take turns, then the loop repeats.
+One seamless backing loop from the start page's settings (the same fields as `sessionParams()` in `start-page/src/lib/jam.ts`). With **Transitions** on, the loop is made of several **sections**, each a different steady groove, joined by inpainted transitions (see below). In call mode the loop also has **calls**: the player's own instrument plays a phrase, then the band plays on alone for the same length while the player answers. Several different calls take turns, then the loop repeats.
 
 ```json
 {"prompt": "<buildPrompt() text, optional>", "instrument": "guitar", "artists": "Ed Sheeran", "genres": "Pop",
- "key": "E major", "tempo": 100, "mode": "call", "bars": 2, "seed": 7, "backend": "auto"}
+ "key": "E major", "tempo": 100, "mode": "call", "bars": 2, "transitions": 16, "length": 5, "seed": 7,
+ "backend": "auto"}
 ```
 
 - `mode`: `play` (8-bar backing only) or `call`. `bars` (call mode): trading 1, 2 or 4 bars, default 2.
 - Loop length in call mode = 2 × `bars` × variations (1s → 4 calls, 2s → 2, 4s → 2), so at least 8 bars.
-- The prompt's "moving through distinct sections" clause is replaced with "one steady groove throughout". Without a prompt one is built from genres, artist tags, key and tempo.
+- `transitions`: a new section every N bars (0 or missing = one section, a single loop). A section is that many bars
+  rounded up to whole loops. `length` (minutes, default 5) sets how many sections: as many as fit, at least 2 and at
+  most 4; the whole track then repeats.
+- The prompt's "moving through distinct sections" clause is replaced with "one steady groove throughout": each
+  section is one steady groove, and the change comes from the sections. Without a prompt one is built from genres, artist tags, key and tempo.
 - 400 for bad input (key, tempo outside 40–240, bars not 1/2/4, loop over 110 s); 502 if generation fails.
 - Files are written to `audio/loops/<id>/` (gitignored).
 
@@ -155,6 +165,8 @@ Response (trimmed):
  "call_regions": [{"start": 0.0, "end": 4.8, "bars": [1, 2], "variation": 0},
                   {"start": 9.6, "end": 14.4, "bars": [5, 6], "variation": 1}],
  "gap_regions": [{"start": 4.8, "end": 9.6, "bars": [3, 4]}, {"start": 14.4, "end": 19.2, "bars": [7, 8]}],
+ "loop_bars": 8, "section_bars": 8,
+ "section_regions": [{"start": 0.0, "end": 19.2, "bars": [1, 8], "variation": 0}], "transition_regions": [],
  "prompts": {"backing": "...", "call": "<the backing prompt with a solo electric guitar lead lick instead of no lead melody>"},
  "check": {"bpm_found": 100.0, "bpm_ok": true, "key_found": "E major", "key_ok": true, "key_fit": 0.80, "tail_ok": true,
            "backing_attempts": 1, "call_key_fits": [0.89, 0.91], "calls_in_key": true, "call_attempts": 1},
@@ -167,7 +179,14 @@ How it is made (`services/loops/generate.py`):
 1. **Backing**: text-to-audio from the start page's prompt, 2 bars longer than the loop and cut (the model writes an ending near the length it is given). Regenerated (new seed, up to 3 tries) if its key is wrong or its last bar still fades out.
 2. **Calls, local model**: the backing goes back into the model and only the call bars are regenerated, with the player's instrument added (call prompt = backing prompt with the lead swapped in for "no lead melody"). So the calls follow the band's chords, tone and groove, and the player's bars are the exact backing. A call that is off key (vs the scale, or the backing's own fit in those bars) is regenerated alone, in context, up to 4 passes. `mix.wav` is what to play; `call.wav` is only roughly the lead alone (the model also re-plays the band in the call bars).
 3. **Calls, API**: separate phrases (text-to-audio) placed on the grid, because API inpaint takes one region per request and is far more expensive.
-4. **Checks** (`services/loops/checks.py`): tempo, `check_key` (detected key and key fit: the share of pitch energy on the scale's notes, usable on any audio), loop-end fade. Failing ones add `warnings`.
+4. **Sections** (with `transitions`): steps 1–3 are done once per section, each with its own seed, and each
+   section's loop is repeated to the section's length. Then the last 2 bars of every section are **inpainted** into a
+   transition: the model gets a window of 4 bars before, the transition, and 4 bars of the next section after, and
+   regenerates only the transition. The last section's transition leads into the first, so the whole track loops
+   seamlessly. One inpaint request per transition (the window keeps it well within the model's length limit, and the
+   API takes one region per request). In the transitions the player hears the band only, so a call there is dropped.
+   `bars`, `seconds` and the regions cover the whole track; warnings say which section they are about.
+5. **Checks** (`services/loops/checks.py`): tempo, `check_key` (detected key and key fit: the share of pitch energy on the scale's notes, usable on any audio), loop-end fade. Failing ones add `warnings`.
 
 `STABLE_AUDIO_BACKEND=auto` (default) uses the local model if it loads, otherwise the API, with a warning.
 

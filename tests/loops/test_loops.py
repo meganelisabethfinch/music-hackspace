@@ -358,3 +358,106 @@ def test_calls_are_inpainted_onto_the_backing(out_dir):
     generate_loop(spec, choose=lambda pref, w: fake)
     kind, regions, _ = fake.calls[1]
     assert kind == "inpaint" and regions == [(r.start, r.end) for r in spec.call.calls(spec.grid)]
+
+
+# ---------- Sections and inpainted transitions ----------
+
+class WindowSpy(FakeBackend):
+    """FakeBackend that also keeps each inpaint window it is given."""
+
+    def __init__(self, **kw):
+        super().__init__(**kw)
+        self.windows = []
+
+    def inpaint(self, audio, regions, prompt, seed, cfg=3.0):
+        self.windows.append(audio.copy())
+        return super().inpaint(audio, regions, prompt, seed, cfg)
+
+
+def sections_loop(out_dir, backend, **params):
+    spec = spec_from_params({**BASE, "mode": "play", "seed": 7, **params})
+    return spec, generate_loop(spec, "local", choose=lambda pref, w: backend, out_dir=out_dir)
+
+
+@pytest.mark.parametrize("transitions,length,expected", [
+    (0, 5, (1, 8)),     # none: one loop, as before
+    (16, 5, (4, 16)),   # 300 s / 38.4 s = 8 sections, capped at MAX_SECTIONS
+    (8, 1, (3, 8)),     # 60 s / 19.2 s = 3
+    (32, 1, (2, 32)),   # under 1 section fits: still 2 (transitions were asked for)
+    (4, 5, (4, 8)),     # a section is at least one whole loop
+])
+def test_plan_sections(transitions, length, expected):
+    spec = spec_from_params({**BASE, "mode": "play", "transitions": transitions, "length": length})
+    assert (spec.sections, spec.bars_per_section) == expected
+
+
+def test_call_mode_sections_are_whole_call_cycles():
+    spec = spec_from_params(call_params(4, transitions=8))  # 4-bar trading: a 16-bar cycle
+    assert spec.bars_per_section == 16
+
+
+def test_no_transitions_is_a_single_loop(out_dir):
+    fake = FakeBackend()
+    spec, loop = sections_loop(out_dir, fake, transitions=0)
+    assert [c[0] for c in fake.calls] == ["text_to_audio"]
+    assert loop.transitions == [] and len(loop.sections) == 1
+    assert loop.seconds == pytest.approx(8 * 2.4)
+
+
+def test_each_section_is_generated_separately_then_joined_by_inpainting(out_dir):
+    fake = WindowSpy()
+    spec, loop = sections_loop(out_dir, fake, transitions=16, length=2)  # 120 s / 38.4 s -> 3 sections
+    assert spec.sections == 3
+    kinds = [c[0] for c in fake.calls]
+    assert kinds == ["text_to_audio"] * 3 + ["inpaint"] * 3  # one per section, then one per join
+    seeds = [c[2] for c in fake.calls if c[0] == "text_to_audio"]
+    assert len(set(seeds)) == 3  # a different take for each section
+    assert loop.seconds == pytest.approx(3 * 16 * 2.4)
+    # Each transition is the last 2 bars of its section; the last one ends the track (and leads to the start).
+    assert [t.start for t in loop.transitions] == pytest.approx([(16 * (i + 1) - 2) * 2.4 for i in range(3)])
+    assert [t.end for t in loop.transitions] == pytest.approx([16 * (i + 1) * 2.4 for i in range(3)])
+    # The model sees 4 bars either side and inpaints only the 2 transition bars.
+    for _, regions, _ in [c for c in fake.calls if c[0] == "inpaint"]:
+        (start, end), = regions
+        assert (start, end) == (pytest.approx(4 * 2.4), pytest.approx(6 * 2.4))
+    assert all(w.shape[1] == round(10 * 2.4 * SR) for w in fake.windows)
+    j = loop.to_json()
+    assert j["bars"] == 48 and j["section_bars"] == 16 and j["loop_bars"] == 8
+    assert len(j["section_regions"]) == 3 and len(j["transition_regions"]) == 3
+
+
+def test_last_transition_hears_the_start_of_the_track(out_dir):
+    fake = WindowSpy()
+    _, loop = sections_loop(out_dir, fake, transitions=8, length=1)
+    backing, sr = sf.read(loop.backing_path, always_2d=True)
+    after = fake.windows[-1][:, -round(4 * 2.4 * SR):]  # the 4 bars after the wrap-around transition
+    np.testing.assert_allclose(after.T, backing[:round(4 * 2.4 * sr)], atol=1e-3)
+
+
+def test_audio_outside_transitions_is_untouched(out_dir):
+    fake = FakeBackend()
+    _, loop = sections_loop(out_dir, fake, transitions=8, length=1)
+    backing, sr = sf.read(loop.backing_path, always_2d=True)
+    section = round(8 * 2.4 * sr)
+    first_loop = backing[:round(6 * 2.4 * sr)]  # section 1 before its transition
+    np.testing.assert_allclose(backing[section:section + len(first_loop)], first_loop, atol=1e-3)  # same fake take
+    assert np.abs(backing[round(6.5 * 2.4 * sr):round(7.5 * 2.4 * sr)] - first_loop[:round(2.4 * sr)]).max() > 0.01
+
+
+def test_api_transitions_are_one_region_per_request(out_dir):
+    fake = FakeBackend(name="api", max_regions=1)
+    spec = spec_from_params({**BASE, "mode": "play", "seed": 7, "transitions": 8, "length": 1})
+    generate_loop(spec, "api", choose=lambda pref, w: fake, out_dir=out_dir)
+    assert all(len(c[1]) == 1 for c in fake.calls if c[0] == "inpaint")
+
+
+def test_calls_repeat_through_sections_except_in_transitions(out_dir):
+    fake = FakeBackend()
+    spec = spec_from_params(call_params(1, transitions=8, length=1))  # 1-bar trading: calls on odd bars of 8
+    loop = generate_loop(spec, "local", choose=lambda pref, w: fake, out_dir=out_dir)
+    assert spec.sections == 3 and spec.bars_per_section == 8
+    # 4 calls per 8-bar section, minus the one in bars 7-8 (the transition): 3 per section.
+    assert [c.bars[0] for c in loop.calls] == [1, 3, 5, 9, 11, 13, 17, 19, 21]
+    assert len(loop.gaps) == 12
+    for c in loop.calls:
+        assert not any(c.start < t.end and t.start < c.end for t in loop.transitions)
