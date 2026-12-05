@@ -16,7 +16,9 @@ from services import stable_audio  # noqa: E402
 
 app = Flask(__name__)
 
-AUDIO_DIR = Path(__file__).resolve().parent / "audio"  # session loops are generated into audio/loops/<id>/
+# Backing tracks: generated ones are saved here by services/stable_audio.py; any other audio file dropped in
+# here can be played with /session?file=<name>.
+AUDIO_DIR = stable_audio.OUTPUT_DIR
 
 
 def audio_path(filename: str) -> str:
@@ -38,42 +40,39 @@ def start():
     return render_template("start.html")
 
 
+def track_info(filename: str) -> dict:
+    """What the session page needs to play a backing track in audio/, and start its chord analysis."""
+    sessions.prepare_backing(audio_path(filename))
+    return {
+        "file": filename,
+        "audioUrl": url_for("media", filename=filename),
+        "waveformUrl": url_for("waveform", filename=filename),
+    }
+
+
 @app.route("/session")
 def session_page():
-    """Generates a loop from the start page's settings (the query string START sends) and plays it."""
-    if not request.args.get("key"):  # not from the start page: nothing to generate
-        return redirect(url_for("start"))
-    try:
-        loop = loops.generate_loop(loops.spec_from_params(request.args.to_dict()), out_dir=AUDIO_DIR / "loops")
-    except loops.LoopError as e:
-        return f"Can't make a loop from these settings: {e}", 400
-    except Exception as e:  # model or API failure
-        app.logger.exception("loop generation failed")
-        return f"Loop generation failed: {e}", 502
-    rel = lambda p: Path(p).relative_to(AUDIO_DIR).as_posix()  # noqa: E731
-    play, backing = rel(loop.mix_path), rel(loop.backing_path)
-    sections = ([{"start": r.start, "end": r.end, "label": f"call {r.variation + 1}"} for r in loop.calls] +
-                [{"start": r.start, "end": r.end, "label": "you"} for r in loop.gaps])
-    app.logger.info("session loop %s: %s", loop.id, loop.to_json())
+    """The backing track comes from one of:
+    - ?file=<name>: a file already in audio/ (for testing without generating);
+    - START's settings with ?mode=play|call: the page asks /api/loops for a seamless loop once it has loaded;
+    - ?prompt=...&duration=... without a mode: the page asks /api/generate for one full-length track.
+    """
+    args = request.args
     config = {
-        "audioUrl": url_for("media", filename=play),
-        "waveformUrl": url_for("waveform", filename=play),
-        "backing": backing,  # the backing stem (no call layer), for the chord metrics
-        "instrument": request.args.get("instrument", "other").lower(),
+        "instrument": args.get("instrument", "other").lower(),
         "workletUrl": url_for("static", filename="session/capture-worklet.js"),
         "metrics": sessions.metric_descriptions(with_backing=True),
-        "loop": True,
-        "sections": sections,
+        "track": track_info(args["file"]) if args.get("file") else None,
+        "generate": None,
+        "loop": None,
     }
-    sessions.prepare_backing(audio_path(backing))
-    spec = loop.spec
-    who = ", ".join(spec.style.artists + spec.style.genres) or "no artist or genre"
-    mode = f"call and response, trading {spec.call.bars}s ({spec.call.variations} calls)" if spec.call else "play along"
-    loop_info = {"id": loop.id, "prompt": spec.style.prompt,
-                 "summary": f"{who} · {spec.instrument or 'any instrument'} · {spec.grid.key} · {spec.grid.bpm:g} BPM · "
-                            f"{spec.loop_bars} bars ({loop.seconds:.1f} s) · {mode} · {loop.backend} model · seed {spec.seed}"
-                            + "".join(f" · ⚠ {w}" for w in loop.warnings)}
-    return render_template("session.html", config=config, loop_info=loop_info)
+    if not config["track"] and args.get("mode"):
+        config["loop"] = args.to_dict()  # posted as is to /api/loops
+    elif not config["track"] and args.get("prompt"):
+        requested = args.get("duration", 60, type=float)
+        duration = min(requested, stable_audio.max_duration())
+        config["generate"] = {"prompt": args["prompt"], "duration": duration, "requested": requested}
+    return render_template("session.html", config=config)
 
 
 @app.route("/loops-test")
@@ -124,7 +123,11 @@ def push_metrics_audio(session_id):
 
 @app.post("/api/generate")
 def generate():
-    """Generate audio from a text prompt via Stable Audio."""
+    """Generate audio from a text prompt via Stable Audio, saved in audio/.
+
+    JSON: prompt, duration (seconds, capped to what the backend can make), backend (optional).
+    Returns the file name and the URLs the session page plays and draws it from.
+    """
     data = request.get_json(silent=True) or {}
     prompt = data.get("prompt")
     if not prompt:
@@ -139,7 +142,7 @@ def generate():
     except stable_audio.StableAudioError as e:
         return jsonify(error=str(e)), 502
 
-    return jsonify(url=url_for("static", filename=f"audio/{filename}"))
+    return jsonify(url=url_for("media", filename=filename), **track_info(filename))
 
 
 @app.post("/api/loops")
@@ -149,14 +152,19 @@ def create_loop():
     data = request.get_json(silent=True) or {}
     try:
         spec = loops.spec_from_params(data)
-        loop = loops.generate_loop(spec, preference=data.get("backend"))
+        loop = loops.generate_loop(spec, preference=data.get("backend"), out_dir=AUDIO_DIR / "loops")
     except loops.LoopError as e:
         return jsonify(error=str(e)), 400
     except Exception as e:  # model or API failure
         app.logger.exception("loop generation failed")
         return jsonify(error=f"generation failed: {e}"), 502
-    static_url = lambda p: url_for("static", filename=os.path.relpath(p, app.static_folder))  # noqa: E731
-    return jsonify(loop.to_json(static_url))
+    rel = lambda p: Path(os.path.relpath(p, AUDIO_DIR)).as_posix()  # noqa: E731
+    body = loop.to_json(lambda p: url_for("media", filename=rel(p)))
+    # What the session player needs: it plays the mix; the chord metrics analyse the backing stem (no call layer).
+    body.update(track_info(rel(loop.backing_path)), audioUrl=body["mix_url"],
+                waveformUrl=url_for("waveform", filename=rel(loop.mix_path)))
+    app.logger.info("loop %s: %s", loop.id, body)
+    return jsonify(body)
 
 
 if __name__ == "__main__":

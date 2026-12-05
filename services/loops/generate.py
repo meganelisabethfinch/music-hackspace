@@ -17,7 +17,7 @@ from .backends import ApiBackend, Backend, choose_backend
 from .prompts import INSTRUMENTS, backing_prompt, call_prompt
 from .types import CallPattern, Grid, Key, Loop, LoopCheck, LoopError, LoopSpec, Region, default_variations
 
-OUTPUT_DIR = Path(__file__).resolve().parents[2] / "static" / "audio" / "loops"
+OUTPUT_DIR = Path(__file__).resolve().parents[2] / "audio" / "loops"  # served by /media
 
 BACKING_CFG = 1.0
 CALL_CFG = 3.0

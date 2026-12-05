@@ -207,18 +207,106 @@ class MetricsStream {
 }
 
 // ---------------------------------------------------------------------------------------------------------
+// Backing track: given by the server (?file=), or generated from the prompt START sent (?prompt=).
+// ---------------------------------------------------------------------------------------------------------
+const statusEl = document.getElementById("status");
+function showStatus(text, { error = false, html = false } = {}) {
+  statusEl.hidden = !text;
+  statusEl.classList.toggle("error", error);
+  if (html) statusEl.innerHTML = text; else statusEl.textContent = text;
+}
+
+// One request with a ticking "Generating…" status. Returns the JSON body, or null after showing the error.
+async function requestTrack(url, body, label) {
+  const started = Date.now();
+  const tick = () => showStatus(`${label}… ${Math.round((Date.now() - started) / 1000)} s`);
+  tick();
+  const timer = setInterval(tick, 1000);
+  try {
+    const response = await fetch(url, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `request failed (${response.status})`);
+    showStatus("");
+    return data;
+  } catch (e) {
+    showStatus(`Could not generate the backing track: ${e.message}`, { error: true });
+    return null;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+// A line saying which loop was generated, from POST /api/loops's response (hover for the prompt).
+function describeLoop(d) {
+  const el = document.getElementById("loop-info");
+  const s = [d.instrument || "any instrument", d.key, `${d.bpm} BPM`, `${d.bars} bars (${d.seconds.toFixed(1)} s)`,
+    d.trading_bars ? `call and response, trading ${d.trading_bars}s (${d.call_regions.length} calls)` : "play along",
+    `${d.backend} model`, `seed ${d.seed}`, ...d.warnings.map(w => `⚠ ${w}`)];
+  el.textContent = `Generated loop ${d.id} · ${s.join(" · ")}`;
+  el.title = d.prompts.backing;
+  el.hidden = false;
+}
+
+async function loadTrack() {
+  if (config.track) return config.track;
+  if (config.loop) {
+    const d = await requestTrack("/api/loops", config.loop, "Generating your loop");
+    if (!d) return null;
+    audio.loop = true;  // a generated loop repeats seamlessly
+    timeline.setSections([...d.call_regions.map(r => ({ ...r, label: `call ${r.variation + 1}` })),
+                          ...d.gap_regions.map(r => ({ ...r, label: "you" }))]);
+    describeLoop(d);
+    return d;
+  }
+  const gen = config.generate;
+  if (!gen) {
+    showStatus('No backing track yet. <a href="/start">Start a session</a> to generate one.', { html: true });
+    return null;
+  }
+  const capped = gen.requested > gen.duration
+    ? ` (${formatTime(gen.duration)}, the longest this model makes; you asked for ${formatTime(gen.requested)})` : "";
+  const started = Date.now();
+  const tick = () => showStatus(`Generating your backing track${capped}… ${Math.round((Date.now() - started) / 1000)} s`);
+  tick();
+  const timer = setInterval(tick, 1000);
+  try {
+    const response = await fetch("/api/generate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ prompt: gen.prompt, duration: gen.duration }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || `request failed (${response.status})`);
+    showStatus("");
+    return data;
+  } catch (e) {
+    showStatus(`Could not generate the backing track: ${e.message}`, { error: true });
+    return null;
+  } finally {
+    clearInterval(timer);
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------
 // Wiring
 // ---------------------------------------------------------------------------------------------------------
-const audio = new Audio(config.audioUrl);
+const audio = new Audio();
 audio.preload = "auto";
-audio.loop = Boolean(config.loop);  // a generated loop repeats seamlessly
 const timeline = new Timeline(document.getElementById("timeline"));
-if (config.sections?.length) timeline.setSections(config.sections);  // call / response regions
 const playButton = document.getElementById("play");
 const clock = document.getElementById("clock");
 const dials = Object.fromEntries(config.metrics.map(m => [m.name, new Dial(document.getElementById("dials"), m)]));
+let track = null;
 
-fetch(config.waveformUrl).then(r => r.json()).then(w => timeline.setWaveform(w));
+loadTrack().then(t => {
+  if (!t) return;
+  track = t;
+  audio.src = t.audioUrl;
+  playButton.disabled = false;
+  fetch(t.waveformUrl).then(r => r.json()).then(w => timeline.setWaveform(w));
+});
 
 timeline.onSeek = t => {
   audio.currentTime = Math.min(t, audio.duration || t);
@@ -236,12 +324,13 @@ function startAudioGraph() {
   stream.connect(audioContext, playback, {
     getPosition: () => audio.currentTime,
     isActive: () => !audio.paused,
-    backing: config.backing,
+    backing: track.file,
     instrument: config.instrument,
   });
 }
 
 async function togglePlay() {
+  if (!track) return;
   if (!audioContext) startAudioGraph();
   await audioContext.resume();
   if (audio.paused) await audio.play(); else audio.pause();

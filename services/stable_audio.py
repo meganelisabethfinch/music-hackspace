@@ -8,39 +8,66 @@ Choose the backend with STABLE_AUDIO_BACKEND=api|local (or per call).
          STABLE_AUDIO_PATH and installed by requirements.txt. The model is loaded on the
          first request and kept in memory. Pick it with STABLE_AUDIO_LOCAL_MODEL.
 """
+import hashlib
 import os
 import sys
 import threading
-import uuid
 from pathlib import Path
 from typing import Optional
 
 import requests
 
 API_URL = "https://api.stability.ai/v2beta/audio/stable-audio-2/text-to-audio"
-OUTPUT_DIR = Path(__file__).resolve().parent.parent / "static" / "audio"
+# Same folder the /session page plays from (served by the /media route, git-ignored).
+OUTPUT_DIR = Path(__file__).resolve().parent.parent / "audio"
 BACKENDS = ("api", "local")
+# Longest track each backend/model can make, in seconds. Longer requests are shortened to this.
+MAX_SECONDS = {"api": 190, "small-music": 120, "small-sfx": 120, "medium": 380}
 
 
 class StableAudioError(Exception):
     pass
 
 
-def generate(prompt: str, duration: float = 10, backend: Optional[str] = None) -> str:
-    """Generate audio for `prompt`, save it under static/audio/, and return the filename."""
+def resolve_backend(backend: Optional[str] = None) -> str:
     backend = (backend or os.getenv("STABLE_AUDIO_BACKEND", "api")).lower()
     if backend == "auto":  # STABLE_AUDIO_BACKEND=auto is for /api/loops; plain generation uses the local model
         backend = "local"
     if backend not in BACKENDS:
         raise StableAudioError(f"Unknown backend {backend!r}; expected one of {BACKENDS}")
+    return backend
+
+
+def max_duration(backend: Optional[str] = None) -> float:
+    """Longest track the chosen backend (and, for local, model) can generate."""
+    backend = resolve_backend(backend)
+    key = "api" if backend == "api" else os.getenv("STABLE_AUDIO_LOCAL_MODEL", "small-music")
+    return MAX_SECONDS.get(key, 120)
+
+
+def generate(prompt: str, duration: float = 10, backend: Optional[str] = None) -> str:
+    """Generate audio for `prompt`, save it under audio/, and return the filename.
+
+    The filename is derived from the request, so asking again for the same prompt and length (e.g. reloading
+    /session) reuses the saved file instead of generating, and paying, again.
+    """
+    backend = resolve_backend(backend)
+    duration = min(float(duration), max_duration(backend))
+    model = "api" if backend == "api" else os.getenv("STABLE_AUDIO_LOCAL_MODEL", "small-music")
+    key = hashlib.sha1(f"{model}|{duration:g}|{prompt}".encode()).hexdigest()[:16]
+    filename = f"gen-{key}.wav"  # wav from both backends: the session page reads it with soundfile
 
     OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    if (OUTPUT_DIR / filename).is_file():
+        return filename
     if backend == "api":
-        return _generate_api(prompt, duration)
-    return _generate_local(prompt, duration)
+        _generate_api(prompt, duration, filename)
+    else:
+        _generate_local(prompt, duration, filename)
+    return filename
 
 
-def _generate_api(prompt: str, duration: float, output_format: str = "mp3") -> str:
+def _generate_api(prompt: str, duration: float, filename: str) -> None:
     api_key = os.getenv("STABILITY_API_KEY")
     if not api_key:
         raise StableAudioError("STABILITY_API_KEY is not set")
@@ -49,15 +76,13 @@ def _generate_api(prompt: str, duration: float, output_format: str = "mp3") -> s
         API_URL,
         headers={"Authorization": f"Bearer {api_key}", "Accept": "audio/*"},
         files={"none": ""},  # forces multipart/form-data
-        data={"prompt": prompt, "duration": duration, "output_format": output_format},
+        data={"prompt": prompt, "duration": duration, "output_format": "wav"},
         timeout=120,
     )
     if resp.status_code != 200:
         raise StableAudioError(f"Stable Audio API error {resp.status_code}: {resp.text[:300]}")
 
-    filename = f"{uuid.uuid4().hex}.{output_format}"
     (OUTPUT_DIR / filename).write_bytes(resp.content)
-    return filename
 
 
 _local_model = None
@@ -98,12 +123,10 @@ def local_model():
 local_lock = _local_lock
 
 
-def _generate_local(prompt: str, duration: float) -> str:
+def _generate_local(prompt: str, duration: float, filename: str) -> None:
     import torchaudio
 
-    filename = f"{uuid.uuid4().hex}.wav"
     with _local_lock:  # one generation at a time; the model isn't shared safely across threads
         model = _get_local_model()
         audio = model.generate(prompt=prompt, duration=float(duration))
         torchaudio.save(str(OUTPUT_DIR / filename), audio[0].cpu(), model.model.sample_rate)
-    return filename

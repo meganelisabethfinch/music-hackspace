@@ -49,7 +49,7 @@ def main():
             for stem in ("mix", "call", "backing"):
                 url = data.get(f"{stem}_url")
                 if url:
-                    src = ROOT / url.lstrip("/")
+                    src = app_module.AUDIO_DIR / url.split("/media/", 1)[1]
                     shutil.copy(src, args.copy_to / f"{label}_{data['backend']}_{stem}.wav")
 
     print("\n| case | backend | bars | seconds | load | backing | call | checks | save | total | bpm found | key found | gap ratio | warnings |")

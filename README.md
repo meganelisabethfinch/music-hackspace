@@ -52,7 +52,7 @@ Set `STABLE_AUDIO_BACKEND` in `.env`:
 
 | Backend | Needs | Notes |
 |---|---|---|
-| `api` | `STABILITY_API_KEY` | Stability AI hosted API, returns mp3 |
+| `api` | `STABILITY_API_KEY` | Stability AI hosted API, returns wav, up to 190 s |
 | `auto` | either of the below | `/api/loops` uses the local model if it loads, else the API (with a warning). Plain `/api/generate` treats `auto` as `local`. |
 | `local` | `STABLE_AUDIO_PATH` + `pip install -r requirements.txt` | Runs on this machine, returns wav. `STABLE_AUDIO_LOCAL_MODEL` picks the model (`small-music`/`small-sfx` work on a Mac; `medium` needs a CUDA GPU). The model loads on the first request (~20s) and stays in memory, so later requests take a few seconds. |
 
@@ -70,7 +70,9 @@ static/style.css
 
 ## API
 
-`POST /api/generate` with JSON `{"prompt": "...", "duration": 10, "backend": "local"}` (`backend` is optional and overrides `.env`) → `{"url": "/static/audio/<file>.wav"}`
+`POST /api/generate` with JSON `{"prompt": "...", "duration": 10, "backend": "local"}` (`backend` is optional and overrides `.env`) → `{"file": "gen-<hash>.wav", "url": "/media/gen-<hash>.wav", "audioUrl": ..., "waveformUrl": ...}`
+
+Tracks are saved in `audio/` (git-ignored). `duration` is capped to what the backend can make (api 190 s, `small-music` 120 s, `medium` 380 s). The filename comes from the prompt and length, so the same request again reuses the saved file instead of generating (and paying) again.
 
 ### `POST /api/loops`
 
@@ -85,22 +87,31 @@ One seamless backing loop from the start page's settings (the same fields as `se
 - Loop length in call mode = 2 × `bars` × variations (1s → 4 calls, 2s → 2, 4s → 2), so at least 8 bars.
 - The prompt's "moving through distinct sections" clause is replaced with "one steady groove throughout". Without a prompt one is built from genres, artist tags, key and tempo.
 - 400 for bad input (key, tempo outside 40–240, bars not 1/2/4, loop over 110 s); 502 if generation fails.
-- Files are written to `static/audio/loops/<id>/` (gitignored).
+- Files are written to `audio/loops/<id>/` (gitignored).
 
 Response (trimmed):
 
 ```json
 {"id": "3f2a9c1b7e44", "backend": "local", "seed": 7, "bpm": 100, "key": "E major", "bars": 8, "seconds": 19.2,
  "bar_seconds": 2.4, "instrument": "guitar", "trading_bars": 2,
- "backing_url": "/static/audio/loops/3f2a9c1b7e44/backing.wav",
- "call_url": "/static/audio/loops/3f2a9c1b7e44/call.wav",
- "mix_url": "/static/audio/loops/3f2a9c1b7e44/mix.wav",
+ "backing_url": "/media/loops/3f2a9c1b7e44/backing.wav",
+ "call_url": "/media/loops/3f2a9c1b7e44/call.wav",
+ "mix_url": "/media/loops/3f2a9c1b7e44/mix.wav",
  "call_regions": [{"start": 0.0, "end": 4.8, "bars": [1, 2], "variation": 0},
                   {"start": 9.6, "end": 14.4, "bars": [5, 6], "variation": 1}],
  "gap_regions": [{"start": 4.8, "end": 9.6, "bars": [3, 4]}, {"start": 14.4, "end": 19.2, "bars": [7, 8]}],
  "prompts": {"backing": "...", "call": "solo electric guitar, short melodic lick phrase, ..."},
  "check": {"bpm_found": 100.0, "bpm_ok": true, "key_found": "E major", "key_ok": true, "gap_ratio": 0.018, "gaps_ok": true},
+ "file": "loops/3f2a9c1b7e44/backing.wav", "audioUrl": "/media/loops/3f2a9c1b7e44/mix.wav", "waveformUrl": "...",
  "warnings": [], "timings": {"load": 0.0, "backing": 4.0, "call": 6.8, "checks": 0.03, "save": 0.03}}
 ```
 
 The checks (tempo, key, silent gaps) only add warnings; nothing is retried. Local: the call layer is one inpaint pass over a silent source with every call region masked. API: one text-to-audio per call phrase, placed on the grid in code (no inpaint, which costs far more credits).
+
+## Session page
+
+`/session` gets its backing track in one of three ways:
+
+- From START (the query has `mode=play|call`): shows "Generating your loop…", posts the settings to `/api/loops`, then plays the mix on repeat with the call / "you" regions on the timeline. The chord metrics use the backing stem.
+- `/session?prompt=...&duration=...` without `mode`: shows "Generating…", calls `/api/generate`, then plays one full-length track.
+- For testing without generating: `/session?file=<name>` plays any file you put in `audio/` (wav, flac or ogg).

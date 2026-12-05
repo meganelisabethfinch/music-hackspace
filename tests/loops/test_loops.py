@@ -187,6 +187,8 @@ def test_auto_uses_api_when_local_model_wont_load(monkeypatch):
 def client(out_dir, monkeypatch):
     import app as app_module
 
+    monkeypatch.setattr(app_module, "AUDIO_DIR", out_dir)
+    monkeypatch.setattr(app_module.sessions, "prepare_backing", lambda path: None)
     monkeypatch.setattr(generate, "choose_backend", lambda pref, w: FakeBackend())
     return app_module.app.test_client()
 
@@ -197,7 +199,11 @@ def test_route_returns_loop(client):
     body = r.get_json()
     assert body["bars"] == 8 and body["trading_bars"] == 2 and body["seed"] == 7
     assert body["key"] == "E major" and body["bpm"] == 100 and body["bar_seconds"] == pytest.approx(2.4)
-    assert body["mix_url"].endswith("/mix.wav") and body["call_url"].endswith("/call.wav")
+    assert body["mix_url"].startswith("/media/loops/") and body["mix_url"].endswith("/mix.wav")
+    assert body["call_url"].endswith("/call.wav")
+    # Fields the session player reads: it plays the mix, the chord metrics get the backing stem.
+    assert body["audioUrl"] == body["mix_url"] and body["file"].endswith("/backing.wav")
+    assert body["waveformUrl"].startswith("/api/waveform/loops/")
     assert [r["variation"] for r in body["call_regions"]] == [0, 1]
     assert body["call_regions"][0] == {"start": 0.0, "end": 4.8, "bars": [1, 2], "variation": 0}
     assert body["gap_regions"][0] == {"start": 4.8, "end": 9.6, "bars": [3, 4]}
@@ -220,6 +226,7 @@ def test_route_400(client, bad):
 def test_route_502_on_generation_failure(out_dir, monkeypatch):
     import app as app_module
 
+    monkeypatch.setattr(app_module, "AUDIO_DIR", out_dir)
     monkeypatch.delenv("STABILITY_API_KEY", raising=False)
     monkeypatch.setattr(generate, "choose_backend", lambda pref, w: FakeBackend(fail_on="text_to_audio"))
     r = app_module.app.test_client().post("/api/loops", json=call_params(2))
@@ -228,24 +235,28 @@ def test_route_502_on_generation_failure(out_dir, monkeypatch):
 
 # ---------- /session ----------
 
-def test_session_without_start_settings_redirects_to_start(client):
-    r = client.get("/session")
-    assert r.status_code == 302 and r.headers["Location"].endswith("/start")
-
-
-def test_session_generates_loop_from_start_params(client, tmp_path, monkeypatch):
+def _session_config(response):
     import json
     import re
 
-    import app as app_module
+    return json.loads(re.search(r'id="session-config" type="application/json">(.*?)</script>',
+                                response.get_data(as_text=True), re.S).group(1))
 
-    monkeypatch.setattr(app_module, "AUDIO_DIR", tmp_path)
-    monkeypatch.setattr(app_module.sessions, "prepare_backing", lambda path: None)
-    r = client.get("/session", query_string={**{k: str(v) for k, v in call_params(2).items()}})
+
+def test_session_from_start_asks_for_a_loop(client):
+    params = {k: str(v) for k, v in call_params(2).items()}
+    r = client.get("/session", query_string=params)
     assert r.status_code == 200
-    config = json.loads(re.search(r'id="session-config" type="application/json">(.*?)</script>',
-                                  r.get_data(as_text=True), re.S).group(1))
-    assert config["audioUrl"].startswith("/media/loops/") and config["audioUrl"].endswith("/mix.wav")
-    assert config["backing"].endswith("/backing.wav") and config["loop"] is True
-    assert [s["label"] for s in config["sections"]] == ["call 1", "call 2", "you", "you"]
-    assert client.get("/session", query_string={"key": "Q major"}).status_code == 400
+    config = _session_config(r)
+    assert config["loop"] == params  # posted as is to /api/loops by the page
+    assert config["generate"] is None and config["track"] is None
+
+
+def test_session_without_mode_keeps_full_length_generate(client):
+    config = _session_config(client.get("/session", query_string={"prompt": "jazz", "duration": "30"}))
+    assert config["loop"] is None and config["generate"]["prompt"] == "jazz"
+
+
+def test_session_without_settings_has_nothing_to_play(client):
+    config = _session_config(client.get("/session"))
+    assert config["loop"] is None and config["generate"] is None and config["track"] is None
