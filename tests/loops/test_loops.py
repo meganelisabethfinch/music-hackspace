@@ -224,3 +224,28 @@ def test_route_502_on_generation_failure(out_dir, monkeypatch):
     monkeypatch.setattr(generate, "choose_backend", lambda pref, w: FakeBackend(fail_on="text_to_audio"))
     r = app_module.app.test_client().post("/api/loops", json=call_params(2))
     assert r.status_code == 502
+
+
+# ---------- /session ----------
+
+def test_session_without_start_settings_redirects_to_start(client):
+    r = client.get("/session")
+    assert r.status_code == 302 and r.headers["Location"].endswith("/start")
+
+
+def test_session_generates_loop_from_start_params(client, tmp_path, monkeypatch):
+    import json
+    import re
+
+    import app as app_module
+
+    monkeypatch.setattr(app_module, "AUDIO_DIR", tmp_path)
+    monkeypatch.setattr(app_module.sessions, "prepare_backing", lambda path: None)
+    r = client.get("/session", query_string={**{k: str(v) for k, v in call_params(2).items()}})
+    assert r.status_code == 200
+    config = json.loads(re.search(r'id="session-config" type="application/json">(.*?)</script>',
+                                  r.get_data(as_text=True), re.S).group(1))
+    assert config["audioUrl"].startswith("/media/loops/") and config["audioUrl"].endswith("/mix.wav")
+    assert config["backing"].endswith("/backing.wav") and config["loop"] is True
+    assert [s["label"] for s in config["sections"]] == ["call 1", "call 2", "you", "you"]
+    assert client.get("/session", query_string={"key": "Q major"}).status_code == 400

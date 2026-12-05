@@ -16,10 +16,7 @@ from services import stable_audio  # noqa: E402
 
 app = Flask(__name__)
 
-AUDIO_DIR = Path(__file__).resolve().parent / "audio"
-# Hardcoded for now: the audio played in the /session playback widget, also used as the backing track for
-# the chord metrics. The audio the metrics are computed on is whatever the page streams to /api/metrics.
-SESSION_AUDIO = "The HARDEST Solo I've Transcribed In YEARS! George Benson Take Five [sSPtWmavHxo].wav"
+AUDIO_DIR = Path(__file__).resolve().parent / "audio"  # session loops are generated into audio/loops/<id>/
 
 
 def audio_path(filename: str) -> str:
@@ -43,15 +40,32 @@ def start():
 
 @app.route("/session")
 def session_page():
+    """Generates a loop from the start page's settings (the query string START sends) and plays it."""
+    if not request.args.get("key"):  # not from the start page: nothing to generate
+        return redirect(url_for("start"))
+    try:
+        loop = loops.generate_loop(loops.spec_from_params(request.args.to_dict()), out_dir=AUDIO_DIR / "loops")
+    except loops.LoopError as e:
+        return f"Can't make a loop from these settings: {e}", 400
+    except Exception as e:  # model or API failure
+        app.logger.exception("loop generation failed")
+        return f"Loop generation failed: {e}", 502
+    rel = lambda p: Path(p).relative_to(AUDIO_DIR).as_posix()  # noqa: E731
+    play, backing = rel(loop.mix_path), rel(loop.backing_path)
+    sections = ([{"start": r.start, "end": r.end, "label": f"call {r.variation + 1}"} for r in loop.calls] +
+                [{"start": r.start, "end": r.end, "label": "you"} for r in loop.gaps])
+    app.logger.info("session loop %s: %s", loop.id, loop.to_json())
     config = {
-        "audioUrl": url_for("media", filename=SESSION_AUDIO),
-        "waveformUrl": url_for("waveform", filename=SESSION_AUDIO),
-        "backing": SESSION_AUDIO,
+        "audioUrl": url_for("media", filename=play),
+        "waveformUrl": url_for("waveform", filename=play),
+        "backing": backing,  # the backing stem (no call layer), for the chord metrics
         "instrument": request.args.get("instrument", "other").lower(),
         "workletUrl": url_for("static", filename="session/capture-worklet.js"),
         "metrics": sessions.metric_descriptions(with_backing=True),
+        "loop": True,
+        "sections": sections,
     }
-    sessions.prepare_backing(audio_path(SESSION_AUDIO))
+    sessions.prepare_backing(audio_path(backing))
     return render_template("session.html", config=config)
 
 

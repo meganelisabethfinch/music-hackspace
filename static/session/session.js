@@ -211,7 +211,9 @@ class MetricsStream {
 // ---------------------------------------------------------------------------------------------------------
 const audio = new Audio(config.audioUrl);
 audio.preload = "auto";
+audio.loop = Boolean(config.loop);  // a generated loop repeats seamlessly
 const timeline = new Timeline(document.getElementById("timeline"));
+if (config.sections?.length) timeline.setSections(config.sections);  // call / response regions
 const playButton = document.getElementById("play");
 const clock = document.getElementById("clock");
 const dials = Object.fromEntries(config.metrics.map(m => [m.name, new Dial(document.getElementById("dials"), m)]));
