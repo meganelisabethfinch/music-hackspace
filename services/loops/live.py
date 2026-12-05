@@ -4,8 +4,8 @@ The approach: A and B are both finished loops; we generate a transition that smo
 1. B is made on its own (generate._render, one section), so it is fully the new style and is saved like any loop
    (a live transition can start from it next).
 2. The transition is generated between them by Stable Audio inpainting: the model gets [the end of A][the gap,
-   `bars` long][the start of B] (CONTEXT_BARS either side) and regenerates only the gap, from the audio alone:
-   no prompt, and cfg 1 (no pull towards a text description). The gap holds A's last bars, not silence: silence
+   `bars` long][the start of B] (CONTEXT_BARS either side) and regenerates only the gap, mostly from the audio:
+   a short TRANSITION_PROMPT and cfg 1 (no extra pull towards the text). The gap holds A's last bars, not silence: silence
    leaks into the context and the model starts the transition with a pause.
 3. The clip the page plays: [A exactly as heard][transition][one pass of B exactly as its mix.wav]. The page can
    switch to it at the same position, and loop B after it.
@@ -29,7 +29,8 @@ _LOOP_ID = re.compile(r"^[0-9a-f]{12}$")
 _STYLE_FIELDS = ("artists", "genres", "key", "tempo", "instrument")
 _PARAM_FIELDS = _STYLE_FIELDS + ("prompt", "mode", "bars", "variations", "seed")
 MAX_TRANSITION_BARS = 4
-TRANSITION_CFG = 1.0  # no prompt: the transition comes from A and B's audio
+TRANSITION_PROMPT = "smooth gradual transition"
+TRANSITION_CFG = 1.0  # the transition comes mostly from A and B's audio, not the text
 
 
 class UnknownLoop(LookupError):
@@ -166,7 +167,7 @@ def live_transition(data: dict, out_dir: Optional[Path] = None) -> LiveTransitio
     gap = gen._samples(bars * bar, sr)  # at the old tempo
     region = Region(old_seconds, old_seconds + gap / sr, (total_bars + 1, total_bars + bars))
 
-    # 2. Inpaint the gap in [end of A][gap][start of B], from the audio alone.
+    # 2. Inpaint the gap in [end of A][gap][start of B], mostly from the audio.
     t = time.perf_counter()
     context = gen._samples(gen.CONTEXT_BARS * bar, sr)
     before = old_backing[:, np.arange(n1 - context, n1) % n1]  # wraps round if the old track is short
@@ -174,7 +175,7 @@ def live_transition(data: dict, out_dir: Optional[Path] = None) -> LiveTransitio
     # The gap is regenerated whatever it holds; A's last bars, as silence there makes the model start with a pause.
     filler = old_backing[:, np.arange(n1 - gap, n1) % n1]
     window = np.concatenate([before, filler, after], axis=1)
-    prompt = ""
+    prompt = TRANSITION_PROMPT
     out = backend.inpaint(window, [(context / sr, (context + gap) / sr)], prompt,
                           new_spec.seed + 3, TRANSITION_CFG)
     timings["transition"] = time.perf_counter() - t
