@@ -241,7 +241,8 @@ async function requestTrack(url, body, label) {
 // A line saying which loop was generated, from POST /api/loops's response (hover for the prompt).
 function describeLoop(d) {
   const el = document.getElementById("loop-info");
-  const s = [d.instrument || "any instrument", d.key, `${d.bpm} BPM`, `${d.bars} bars (${d.seconds.toFixed(1)} s)`,
+  const who = [config.loop.artists, config.loop.genres].filter(Boolean).join(", ") || "no artist or genre";
+  const s = [who, d.instrument || "any instrument", d.key, `${d.bpm} BPM`, `${d.bars} bars (${d.seconds.toFixed(1)} s)`,
     d.trading_bars ? `call and response, trading ${d.trading_bars}s (${d.call_regions.length} calls)` : "play along",
     `${d.backend} model`, `seed ${d.seed}`, ...d.warnings.map(w => `⚠ ${w}`)];
   el.textContent = `Generated loop ${d.id} · ${s.join(" · ")}`;
