@@ -169,14 +169,22 @@ def analyse():
     except ImportError as e:
         return _deps_missing(e)
 
+    # The start page sends key=D minor (and mode=play|call for the session); root + mode also work
+    root, mode = request.form.get("root", "C"), request.form.get("mode", "major")
+    if request.form.get("key"):
+        try:
+            root, mode = improv.parse_key(request.form["key"])
+        except ValueError as e:
+            return jsonify(error=str(e)), 422
+
     suffix = Path(upload.filename).suffix.lower() or ".wav"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         upload.save(tmp)
     try:
         result = improv.analyse_take(
             tmp.name,
-            root=request.form.get("root", "C"),
-            mode=request.form.get("mode", "major"),
+            root=root,
+            mode=mode,
             tempo=_float_field("tempo", 100),
             artists=_list_field("artists"),
             genres=_list_field("genres"),

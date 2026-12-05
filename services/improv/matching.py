@@ -156,8 +156,10 @@ def genre_members() -> dict[str, set[str]]:
 
 def graph_genre(chosen: dict[str, float]) -> str | None:
     """Map the player's chosen genres to one of the graph's 153 genres: exact match first, then a broader
-    genre contained in the chosen one ("cool jazz" -> "jazz", "electric blues" -> "blues")."""
-    known = genre_members().keys()
+    genre contained in the chosen one ("cool jazz" -> "jazz"), then the largest genre that contains the chosen
+    one ("metal" -> "heavy metal": the graph has only metal subgenres)."""
+    members = genre_members()
+    known = members.keys()
     ordered = [g.lower() for g, _ in sorted(chosen.items(), key=lambda kv: -kv[1])]
     for g in ordered:
         if g in known:
@@ -166,6 +168,10 @@ def graph_genre(chosen: dict[str, float]) -> str | None:
         broader = [k for k in known if f" {k}" in f" {g}" or g.endswith(k)]
         if broader:
             return max(broader, key=len)
+    for g in ordered:
+        narrower = [k for k in known if f" {g} " in f" {k} "]
+        if narrower:
+            return max(narrower, key=lambda k: len(members[k]))
     return None
 
 

@@ -13,8 +13,10 @@ import warnings
 PITCH_CLASS = {"C": 0, "B#": 0, "C#": 1, "Db": 1, "D": 2, "D#": 3, "Eb": 3, "E": 4, "Fb": 4, "E#": 5, "F": 5,
                "F#": 6, "Gb": 6, "G": 7, "G#": 8, "Ab": 8, "A": 9, "A#": 10, "Bb": 10, "B": 11, "Cb": 11}
 
-# Start-page instruments that are also vocabulary tags (a weak hint; the sound decides the rest)
-INSTRUMENTS = {"guitar", "piano", "bass", "drums", "saxophone", "trumpet", "violin", "flute"}
+# Start-page instrument ids -> vocabulary tags (a weak hint; the sound decides the rest)
+INSTRUMENTS = {"guitar": "guitar", "piano": "piano", "keys": "piano", "bass": "bass", "drums": "drums",
+               "sax": "saxophone", "saxophone": "saxophone", "trumpet": "trumpet", "voice": "vocal",
+               "violin": "violin", "flute": "flute"}
 N_SIMILAR = 5  # how many "you sound like" artists
 
 MODES = ("mirror", "stretch", "foil")
@@ -22,6 +24,14 @@ MODES = ("mirror", "stretch", "foil")
 
 class AnalysisError(ValueError):
     """The recording could not be analysed (e.g. too few notes); safe to show to the user."""
+
+
+def parse_key(key: str) -> tuple[str, str]:
+    """The start page's key, "D minor" or "F# major" -> ("D", "minor"). A bare root means major."""
+    root, _, mode = key.strip().partition(" ")
+    if not root:
+        raise AnalysisError("empty key")
+    return root[0].upper() + root[1:], mode.strip() or "major"
 
 
 def _scale(mode: str) -> str:
@@ -78,7 +88,7 @@ def analyse_take(audio_path: str, root: str = "C", mode: str = "major", tempo: f
 
     # 4. sound tags, instrument hint, genre context from the chosen genres and artists
     clap_tags = sound.to_tags(sound.scores(audio_path))
-    hint = (instrument or "").lower() if (instrument or "").lower() in INSTRUMENTS else None
+    hint = INSTRUMENTS.get((instrument or "").strip().lower())
     context = {g.lower(): 1.0 for g in genres or []}
     for a in artists or []:
         prompt, gs = matching.genres_from_artist(a)

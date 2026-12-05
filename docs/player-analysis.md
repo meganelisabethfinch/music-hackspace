@@ -22,7 +22,7 @@ The analysis has its own dependencies, so the rest of the app runs without them.
 ```bash
 pip install -r requirements-analysis.txt   # torch, Basic Pitch, CLAP (transformers), librosa, ...
 bash scripts/setup_analysis_data.sh        # WASABI data (~350 MB) into wasabi/, CLAP model into the HF cache
-pytest tests/test_analysis.py              # 15 tests, ~1 min
+pytest tests/test_analysis.py              # 17 tests, ~1 min
 ```
 
 - `wasabi/` is git-ignored. Set `WASABI_DIR` to keep the data somewhere else.
@@ -38,12 +38,13 @@ Without the extra dependencies or data, `/api/analyse` answers `503` with the se
 | Field | Required | Example | Notes |
 |---|---|---|---|
 | `audio` | yes | `take.wav` | WAV or MP3. Browser `MediaRecorder` WebM needs `ffmpeg` installed, so encode WAV in the browser if possible |
+| `key` | no | `D minor` | Root and scale, as the start page sends it. When given, it wins over `root` and `mode`, so the start page's `mode=play` or `mode=call` (the session mode) is ignored |
 | `root` | no | `D` | `C`, `Db`, `D`, ... `B` (sharps or flats). Default `C` |
 | `mode` | no | `minor` | `major`, `minor`, `dorian`, `mixolydian`, `minor_pentatonic`, `major_pentatonic`, `blues`. Default `major` |
 | `tempo` | no | `100` | BPM of the backing. Default 100 |
 | `artists` | no | `["Miles Davis"]` | Artists the player chose to practise. JSON list, comma-separated, or repeated fields. Their genres become context |
 | `genres` | no | `["Jazz"]` | Genres the player chose. Same formats |
-| `instrument` | no | `Guitar` | A small hint added to the sound tags |
+| `instrument` | no | `sax` | The start page's instrument id (`guitar`, `piano`, `bass`, `drums`, `sax`, `trumpet`, `voice`, `violin`, `flute`). A small hint added to the sound tags |
 | `grid_start` | no | `0.42` | Time (s) of the backing's first beat in the recording, if recorded over our backing. Enables the "behind / ahead of the beat" feature; otherwise the beat is estimated |
 | `latency` | no | `0.03` | Input latency (s) to subtract, measured once with a clap test |
 | `hero` | no | `Miles Davis` | The artist the player wants to sound like. Default: the first of `artists`. No hero, no `journey` |
@@ -57,11 +58,11 @@ curl -F audio=@take.wav -F root=D -F mode=dorian -F tempo=100 \
 From the browser:
 
 ```js
+// On /session, the start page's settings are in the URL (key, tempo, artists, genres, instrument, ...):
+// forward them as they are; fields the analysis does not use are ignored.
 const form = new FormData();
 form.append("audio", wavBlob, "take.wav");
-form.append("root", state.root); form.append("mode", state.mode); form.append("tempo", state.tempo);
-form.append("artists", JSON.stringify(state.artists)); form.append("genres", JSON.stringify(state.genres));
-form.append("instrument", state.instrument ?? "");
+for (const [k, v] of new URLSearchParams(location.search)) form.append(k, v);
 const result = await (await fetch("/api/analyse", { method: "POST", body: form })).json();
 ```
 

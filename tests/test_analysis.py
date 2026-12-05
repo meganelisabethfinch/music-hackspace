@@ -100,6 +100,21 @@ def test_list_fields_accept_json_comma_and_repeats():
             assert _list_field("artists") == ["Miles Davis", "Oasis"]
 
 
+def test_start_page_key_is_parsed():
+    from services.improv import parse_key
+
+    assert parse_key("D minor") == ("D", "minor")
+    assert parse_key("F# major") == ("F#", "major")
+    assert parse_key("eb") == ("Eb", "major")
+
+
+def test_start_page_instrument_ids_are_known():
+    from services.improv.analyse import INSTRUMENTS
+
+    for i in ["guitar", "piano", "bass", "drums", "sax", "trumpet", "voice", "violin", "flute"]:  # INSTRUMENT_IDS
+        assert i in INSTRUMENTS, i
+
+
 # ---------- WASABI matching ----------
 
 @needs_data
@@ -109,6 +124,10 @@ def test_genre_mapping_to_graph_genres():
     assert graph_genre({"jazz": 1.0}) == "jazz"
     assert graph_genre({"cool jazz": 1.0}) == "jazz"
     assert graph_genre({"blues rock": 1.0, "electric blues": 0.8}) == "blues rock"
+    assert graph_genre({"metal": 1.0}) == "heavy metal"  # the graph only has metal subgenres
+    start_page = ["Bossa Nova", "Rock", "Progressive Rock", "Latin", "Jazz", "Blues", "Funk", "Neo-soul", "Pop",
+                  "Reggae", "Hip hop", "Electronic", "Soul", "Metal"]
+    assert all(graph_genre({g.lower(): 1.0}) for g in start_page)
 
 
 @needs_data
@@ -183,9 +202,9 @@ def test_analyse_end_to_end(client, tmp_path):
     take = tmp_path / "take.wav"
     write_take(take)
     with open(take, "rb") as fh:
-        r = client.post("/api/analyse", content_type="multipart/form-data", data={
-            "audio": (fh, "take.wav"), "root": "D", "mode": "dorian", "tempo": "100",
-            "artists": '["Miles Davis"]', "instrument": "Guitar"})
+        r = client.post("/api/analyse", content_type="multipart/form-data", data={  # as the start page sends them
+            "audio": (fh, "take.wav"), "key": "D dorian", "mode": "play", "tempo": "100",
+            "artists": "Miles Davis", "genres": "Jazz", "instrument": "sax"})
     assert r.status_code == 200, r.get_json()
     res = r.get_json()
     assert set(res) == {"settings", "your_style", "you_sound_like", "matches", "notes", "journey", "map"}
@@ -200,3 +219,6 @@ def test_analyse_end_to_end(client, tmp_path):
     assert res["your_style"]["features"]["n_notes"] >= 20
     assert any(t["source"] == "notes" for t in res["your_style"]["tags"])
     assert "cool jazz" in res["settings"]["genre_context"]
+    assert res["settings"]["scale"] == "dorian"
+    assert {"tag": "saxophone", "source": "instrument"}.items() <= next(
+        t for t in res["your_style"]["tags"] if t["tag"] == "saxophone").items()
