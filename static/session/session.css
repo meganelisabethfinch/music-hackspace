@@ -59,6 +59,16 @@
   min-width: 96px;
 }
 .play:disabled { background: var(--color-raised); color: var(--color-muted); cursor: not-allowed; }
+.finish {
+  background: transparent;
+  color: var(--color-ink);
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-control);
+  padding: 8px 20px;
+  font-weight: 600;
+}
+.finish:disabled { color: var(--color-muted); border-color: var(--color-line); }
+.finish.ready { background: var(--color-accent); color: var(--color-accent-ink); border-color: transparent; }
 .status { margin: 0; text-align: center; color: var(--color-muted); font-size: 14px; }
 .status.error { color: var(--color-ink); }
 .status a { color: var(--color-accent); }

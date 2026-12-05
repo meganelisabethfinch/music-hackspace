@@ -81,9 +81,55 @@ def session_page():
     return render_template("session.html", config=config)
 
 
+def sparkline(curve: list, lo: float, hi: float, width: int = 240, height: int = 48) -> str:
+    """SVG path through a metric's curve, scaled to its display range; gaps (None) break the line."""
+    step = width / max(1, len(curve) - 1)
+    path, pen_down = [], False
+    for i, v in enumerate(curve):
+        if v is None:
+            pen_down = False
+            continue
+        y = height - min(1.0, max(0.0, (v - lo) / ((hi - lo) or 1.0))) * height
+        path.append(f"{'L' if pen_down else 'M'}{i * step:.1f} {y:.1f}")
+        pen_down = True
+    return " ".join(path)
+
+
+def expert_verdict(mean: float, expert_range) -> str:
+    if not expert_range:
+        return ""
+    lo, hi = expert_range
+    mean = round(mean, 2)  # as shown on the page, so 0.78 never reads "below 0.78"
+    return "in the range pros play at" if lo <= mean <= hi else ("below" if mean < lo else "above") + " the pro range"
+
+
 @app.route("/complete")
 def complete():
-    return render_template("complete.html")
+    """Summary of a finished /session: ?session=<metrics session id>, plus ?file= and ?instrument= so the
+    player can go again with the same backing track."""
+    args = request.args
+    session = sessions.get_session(args.get("session", ""))
+    instrument = args.get("instrument", "other").lower()
+    replay = url_for("session_page", file=args["file"], instrument=instrument) if args.get("file") else None
+    if session is None:
+        return render_template("complete.html", summary=None, replay=replay)
+
+    summary = session.summary()
+    metrics = []
+    for m in sessions.metric_descriptions(list(SESSION_METRICS), instrument=instrument):
+        m = {**m, **SESSION_METRICS[m["name"]]}
+        stats = summary["metrics"].get(m["name"])
+        if stats:
+            lo, hi = m["range"]
+            stats = {**stats,
+                     "fraction": min(1.0, max(0.0, (stats["mean"] - lo) / ((hi - lo) or 1.0))),
+                     "path": sparkline(stats["curve"], lo, hi),
+                     "verdict": expert_verdict(stats["mean"], m.get("expertRange"))}
+            if m.get("expertRange"):
+                elo, ehi = m["expertRange"]
+                stats["expert"] = [min(1.0, max(0.0, (x - lo) / ((hi - lo) or 1.0))) for x in (elo, ehi)]
+        metrics.append({**m, "stats": stats})
+    return render_template("complete.html", summary=summary, metrics=metrics, replay=replay)
 
 
 @app.route("/media/<path:filename>")

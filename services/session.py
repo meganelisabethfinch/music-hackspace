@@ -68,7 +68,10 @@ class MetricsSession:
         self.metrics = metrics
         self.instrument = instrument if instrument in INSTRUMENT_RANGES else "other"
         self.backing = backing
+        self.backing_path = None  # set by create_session, for the /complete page
         self.lock = threading.Lock()
+        self.history = []          # (backing position s, {metric: value}) per chunk, for the summary
+        self.played_seconds = 0.0  # audio actually received (seeks don't count)
         self._restart(0.0)
 
     def _restart(self, time: float) -> None:
@@ -83,7 +86,34 @@ class MetricsSession:
                 self._restart(start_time)
             self.engine.push(samples)
             self.position = end_time
-            return self.engine.values()
+            self.played_seconds += len(samples) / self.sample_rate
+            values = self.engine.values()
+            self.history.append((end_time, values))
+            return values
+
+    def summary(self, points: int = 60) -> dict:
+        """Per metric: mean and range of its values over the session, and its values over backing-track time
+        (averaged into `points` bins) for a sparkline. Metrics with no value yet are left out of the means."""
+        with self.lock:
+            history = list(self.history)
+        end = max((t for t, _ in history), default=0.0)
+        names = self.metrics if self.metrics is not None else (list(history[-1][1]) if history else [])
+        result = {"played_seconds": self.played_seconds, "end": end, "metrics": {}}
+        for name in names:
+            series = [(t, v[name]) for t, v in history if v.get(name) is not None]
+            if not series:
+                result["metrics"][name] = None
+                continue
+            values = np.array([v for _, v in series])
+            bins = [[] for _ in range(points)]
+            for t, v in series:
+                bins[min(points - 1, int(t / (end or 1.0) * points))].append(v)
+            result["metrics"][name] = {
+                "mean": float(values.mean()), "min": float(values.min()), "max": float(values.max()),
+                "last": float(values[-1]),
+                "curve": [float(np.mean(b)) if b else None for b in bins],
+            }
+        return result
 
 
 _sessions: Dict[str, MetricsSession] = {}
@@ -96,6 +126,7 @@ def create_session(sample_rate: int, instrument: str, backing_path: Optional[str
     session_id = str(next(_ids))
     backing = backing_for(backing_path) if backing_path else None
     _sessions[session_id] = MetricsSession(sample_rate, instrument, backing, metrics)
+    _sessions[session_id].backing_path = backing_path
     while len(_sessions) > MAX_SESSIONS:
         _sessions.pop(next(iter(_sessions)))
     return session_id

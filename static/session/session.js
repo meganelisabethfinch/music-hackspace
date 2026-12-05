@@ -181,6 +181,7 @@ class MetricsStream {
       body: JSON.stringify({ sample_rate: audioContext.sampleRate, backing, instrument, metrics }),
     });
     const { id } = await response.json();
+    this.id = id;
     this.url = `/api/metrics/sessions/${id}/audio`;
     this.chunkSamples = Math.round(this.chunkSeconds * audioContext.sampleRate);
 
@@ -261,6 +262,7 @@ const audio = new Audio();
 audio.preload = "auto";
 const timeline = new Timeline(document.getElementById("timeline"));
 const playButton = document.getElementById("play");
+const finishButton = document.getElementById("finish");
 const clock = document.getElementById("clock");
 const dials = Object.fromEntries(config.metrics.map(m => [m.name, new Dial(document.getElementById("dials"), m)]));
 let track = null;
@@ -279,13 +281,14 @@ timeline.onSeek = t => {
 };
 
 let audioContext = null;
+let stream = null;
 function startAudioGraph() {
   audioContext = new AudioContext();
   const playback = audioContext.createMediaElementSource(audio);
   playback.connect(audioContext.destination);
 
   // Not awaited: playback starts at once; metrics start once the server session is ready.
-  const stream = new MetricsStream({ onValues: values => { for (const [name, v] of Object.entries(values)) dials[name]?.set(v); } });
+  stream = new MetricsStream({ onValues: values => { for (const [name, v] of Object.entries(values)) dials[name]?.set(v); } });
   stream.connect(audioContext, playback, {
     getPosition: () => audio.currentTime,
     isActive: () => !audio.paused,
@@ -305,7 +308,20 @@ playButton.addEventListener("click", togglePlay);
 document.addEventListener("keydown", e => {
   if (e.code === "Space" && e.target === document.body) { e.preventDefault(); togglePlay(); }
 });
-audio.addEventListener("play", () => { playButton.textContent = "Pause"; playButton.ariaLabel = "Pause"; });
+audio.addEventListener("play", () => {
+  playButton.textContent = "Pause"; playButton.ariaLabel = "Pause";
+  finishButton.disabled = false;
+});
+// At the end of the track, the next step is the summary.
+audio.addEventListener("ended", () => finishButton.classList.add("ready"));
+
+finishButton.addEventListener("click", () => {
+  audio.pause();
+  const params = new URLSearchParams({ instrument: config.instrument });
+  if (stream?.id) params.set("session", stream.id);
+  if (track) params.set("file", track.file);
+  location.href = `/complete?${params}`;
+});
 audio.addEventListener("pause", () => { playButton.textContent = "Play"; playButton.ariaLabel = "Play"; });
 
 (function frame() {

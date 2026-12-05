@@ -1,5 +1,64 @@
 {% extends "base.html" %}
 {% block title %}Complete · Music Hackspace{% endblock %}
+{% block head %}
+<link rel="stylesheet" href="{{ url_for('static', filename='complete/complete.css') }}">
+{% endblock %}
+{% macro clock(seconds) %}{{ '%d:%02d' % (seconds // 60, seconds % 60) }}{% endmacro %}
 {% block content %}
-<h1>Complete</h1>
+<main class="complete">
+  <header class="complete-head">
+    <h1>Session complete</h1>
+    {% if summary %}
+    <p class="complete-sub">
+      You played for <span class="mono">{{ clock(summary.played_seconds | int) }}</span>.
+      Here's how it went.
+    </p>
+    {% else %}
+    <p class="complete-sub">
+      There's no session to sum up: it may have expired, or the server restarted.
+    </p>
+    {% endif %}
+  </header>
+
+  {% if summary %}
+  <section class="cards" aria-label="Session summary">
+    {% for m in metrics %}
+    <article class="card">
+      <h2 class="card-label">{{ m.label }}</h2>
+      {% if m.stats %}
+      <p class="card-value mono">{{ '%.2f' % m.stats.mean }}<span class="card-unit">average</span></p>
+
+      <div class="scale" role="img"
+           aria-label="Average {{ '%.2f' % m.stats.mean }} on a scale from {{ m.ends[0] }} to {{ m.ends[1] }}">
+        <div class="scale-track">
+          {% if m.stats.expert %}
+          <div class="scale-expert" style="left: {{ m.stats.expert[0] * 100 }}%;
+               width: {{ [(m.stats.expert[1] - m.stats.expert[0]) * 100, 1] | max }}%"
+               title="Range measured on professional players"></div>
+          {% endif %}
+          <div class="scale-mark" style="left: {{ m.stats.fraction * 100 }}%"></div>
+        </div>
+        <div class="scale-ends"><span>{{ m.ends[0] }}</span><span>{{ m.ends[1] }}</span></div>
+      </div>
+
+      <svg class="spark" viewBox="0 0 240 48" preserveAspectRatio="none" role="img"
+           aria-label="{{ m.label }} over the track">
+        <path d="{{ m.stats.path }}" fill="none" vector-effect="non-scaling-stroke"/>
+      </svg>
+      <div class="spark-axis mono"><span>0:00</span><span>{{ clock(summary.end | int) }}</span></div>
+
+      {% if m.stats.verdict %}<p class="card-note">Your average was {{ m.stats.verdict }}.</p>{% endif %}
+      {% else %}
+      <p class="card-empty">Not enough playing to measure this.</p>
+      {% endif %}
+    </article>
+    {% endfor %}
+  </section>
+  {% endif %}
+
+  <nav class="actions">
+    {% if replay %}<a class="button primary" href="{{ replay }}">Play again</a>{% endif %}
+    <a class="button{% if not replay %} primary{% endif %}" href="{{ url_for('start') }}">New session</a>
+  </nav>
+</main>
 {% endblock %}
