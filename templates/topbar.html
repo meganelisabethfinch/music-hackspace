@@ -13,7 +13,7 @@
       {% include "icons/bars.svg" %}
     </button>
     <div class="mh-menu-panel" id="mh-menu-panel" role="menu" hidden>
-      <p class="mh-menu-heading">Backing track analysis</p>
+      <p class="mh-menu-heading">Backing track info</p>
       {% for name, option in analysis.items() %}
       <label class="mh-toggle{% if not option.available %} mh-unavailable{% endif %}">
         <span class="mh-toggle-text">{{ option.label }}

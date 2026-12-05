@@ -39,12 +39,14 @@ SESSION_METRICS = {
 
 # Analysis the user can turn off in the site menu (templates/topbar.html), so the server doesn't spend time on what
 # isn't shown. Stored in cookies (absent = on); unavailable without the package that does it (madmom).
-ANALYSIS_OPTIONS = {"beats": "Beat tracking", "chords": "Chord estimation"}
+ANALYSIS_OPTIONS = {"beats": "Beat tracking", "chords": "Chord estimation", "sections": "Sections"}
+# Options that need no package (display only): always available.
+ALWAYS_AVAILABLE = {"sections"}
 
 
 def analysis_settings() -> dict:
     """{name: {"label", "available", "on"}} for each option, for this request."""
-    available = harmony.available()
+    available = {**harmony.available(), **{name: True for name in ALWAYS_AVAILABLE}}
     return {name: {"label": label, "available": available[name],
                    "on": available[name] and request.cookies.get(f"analysis_{name}") != "off"}
             for name, label in ANALYSIS_OPTIONS.items()}

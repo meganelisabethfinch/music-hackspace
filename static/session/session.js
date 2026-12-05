@@ -34,6 +34,7 @@ class Timeline {
   setSections(sections) { this.sections = sections; }
   setPeriod(period) { this.period = period || null; }
   setStructure(sections = [], transitions = []) { this.structure = { sections, transitions }; }
+  showStructure = true;  // the "Sections" switch in the site menu
   setBeats(beats) { this.beats = beats || []; }
   setTurns(turns) { this.turns = turns || []; }
   setTime(time) { this.time = time; this.draw(); }
@@ -176,7 +177,7 @@ class Timeline {
     ctx.clearRect(0, 0, w, h);
     const lane = this.turns.length ? 24 : 0;                        // call / your-turn lane, at the very top
     const top = lane + (this.sections.length ? 26 : 0);             // then room for the chord labels
-    const strip = this.structure.sections.length > 1 ? 20 : 0;     // the section strip, at the bottom
+    const strip = this.showStructure && this.structure.sections.length > 1 ? 20 : 0;  // the section strip
     const bottom = h - 24 - strip;                                  // the waveform sits between top and bottom
     const mid = top + (bottom - top) / 2;
 
@@ -507,6 +508,7 @@ const harmonyEl = document.getElementById("harmony");
 // Chord estimation and beat tracking, as set in the site menu (templates/topbar.html). Turned off, the page doesn't
 // ask for them (and the server doesn't compute them) and the metronome is hidden; the menu's switches apply at once.
 const analysis = { ...config.analysis };
+timeline.showStructure = analysis.sections !== false;
 let chordsShown = false;  // chord regions on the timeline
 window.addEventListener("analysis-settings", ({ detail: { name, on } }) => {
   analysis[name] = on;
@@ -518,6 +520,7 @@ window.addEventListener("analysis-settings", ({ detail: { name, on } }) => {
       keyLine.extra = "";
     }
   }
+  if (name === "sections") timeline.showStructure = on;  // display only: the strip, section lines and transition tints
   if (name === "beats") {
     metronome.show(on);
     if (on && track) loadBeats(track);
