@@ -15,6 +15,7 @@ from flask import Flask, abort, jsonify, redirect, render_template, request, sen
 from werkzeug.security import safe_join  # noqa: E402
 
 from services import harmony  # noqa: E402
+from services import saved_sessions  # noqa: E402
 from services import loops  # noqa: E402
 from services import session as sessions  # noqa: E402
 from services import stable_audio  # noqa: E402
@@ -24,6 +25,7 @@ app = Flask(__name__)
 # Backing tracks: generated ones are saved here by services/stable_audio.py; any other audio file dropped in
 # here can be played with /session?file=<name>.
 AUDIO_DIR = stable_audio.OUTPUT_DIR
+SAVED_DIR = AUDIO_DIR / "saved"  # saved sessions (/my-sessions), one folder each
 
 # Metric dials for /session (not shown on the page for now): metric name (services/metrics) -> how it is
 # presented to a novice. "ends" label the two ends of the dial in words; "range" overrides the display range.
@@ -95,9 +97,10 @@ def session_page():
     """
     args = request.args
     instrument = args.get("instrument", "other").lower()
+    track = saved_track_info(args["saved"]) if args.get("saved") else None
     config = {
         "instrument": instrument,
-        "track": track_info(args["file"]) if args.get("file") else None,
+        "track": track or (track_info(args["file"]) if args.get("file") else None),
         "generate": None,
         "loop": None,
         "analysis": {name: option["on"] for name, option in analysis_settings().items()},
@@ -109,6 +112,16 @@ def session_page():
         duration = min(requested, stable_audio.max_duration())
         config["generate"] = {"prompt": args["prompt"], "duration": duration, "requested": requested}
     return render_template("session.html", config=config)
+
+
+@app.route("/my-sessions")
+def my_sessions():
+    """Saved sessions: open one again (its backing track and analysis) or delete it."""
+    sessions = saved_sessions.list_all(SAVED_DIR)
+    for s in sessions:
+        keep = {k: v for k, v in s.get("settings", {}).items() if k not in ("take", "file", "saved")}
+        s["open_url"] = url_for("session_page", saved=s["id"], **keep)
+    return render_template("my_sessions.html", sessions=sessions)
 
 
 @app.route("/loops-test")
@@ -154,6 +167,109 @@ def media(filename):
 
 
 # ---------- API ----------
+
+# ---------- Saved sessions ----------
+
+def _analysis_ranges(track: dict):
+    """A track with sections: (ranges for keys: each section without its transition, ranges for beats: each whole
+    section), in seconds, as the session page asks for them. ([], []) for a single section."""
+    sections, transitions = track.get("section_regions") or [], track.get("transition_regions") or []
+    if len(sections) < 2:
+        return [], []
+    keys = [(s["start"], transitions[i]["start"] if i < len(transitions) else s["end"]) for i, s in enumerate(sections)]
+    return keys, [(s["start"], s["end"]) for s in sections]
+
+
+def _analyse_for_saving(path: str, track: dict) -> dict:
+    """The analysis that is on in the menu (mostly cached by now: the session page already asked for it)."""
+    settings = analysis_settings()
+    key_ranges, beat_ranges = _analysis_ranges(track)
+    found = harmony.analyse(path, chords=settings["chords"]["on"])
+    return {"key": found["key"], "chords": found["chords"],
+            "section_keys": harmony.section_keys(path, key_ranges) if key_ranges else None,
+            "beats": harmony.beats(path, beat_ranges) if settings["beats"]["on"] else None}
+
+
+def _media_file(url: str) -> str:
+    """'/media/loops/x/mix.wav' -> 'loops/x/mix.wav' (404 unless it is a file in audio/)."""
+    prefix = url_for("media", filename="")
+    if not url or not url.startswith(prefix):
+        abort(400)
+    filename = url[len(prefix):]
+    audio_path(filename)
+    return filename
+
+
+def _saved_or_404(session_id: str) -> dict:
+    session = saved_sessions.load(SAVED_DIR, session_id)
+    if session is None:
+        abort(404)
+    return session
+
+
+def saved_track_info(session_id: str) -> dict:
+    """What the session page needs to play a saved session: like track_info, plus its structure, and with its
+    saved analysis instead of a fresh one."""
+    s = _saved_or_404(session_id)
+    folder = f"saved/{session_id}"
+    return {
+        "file": f"{folder}/{s['analysis_audio']}",
+        "audioUrl": url_for("media", filename=f"{folder}/{s['audio']}"),
+        "waveformUrl": url_for("waveform", filename=f"{folder}/{s['audio']}"),
+        "harmonyUrl": url_for("saved_harmony", session_id=session_id),
+        "beatsUrl": url_for("saved_beats", session_id=session_id),
+        "loop": s["loop"], "saved": session_id, "title": s["title"],
+        **{k: s.get(k) or [] for k in saved_sessions.REGION_KEYS},
+    }
+
+
+@app.post("/api/sessions")
+def save_session():
+    """Save the session's backing track and its analysis (never the microphone). JSON: track (what the session page
+    got from /api/loops or /api/generate), settings (the START settings from its URL). -> {id, title, url}."""
+    data = request.get_json(silent=True) or {}
+    track, settings = data.get("track") or {}, data.get("settings") or {}
+    audio = _media_file(track.get("audioUrl", ""))
+    analysis_audio = track.get("file") or audio
+    path = audio_path(analysis_audio)
+    session = saved_sessions.save(SAVED_DIR, Path(audio_path(audio)), Path(path), track,
+                                  {k: str(v) for k, v in settings.items()}, _analyse_for_saving(path, track))
+    return jsonify(id=session["id"], title=session["title"], url=url_for("my_sessions"))
+
+
+@app.delete("/api/sessions/<session_id>")
+def delete_session(session_id):
+    if not saved_sessions.delete(SAVED_DIR, session_id):
+        abort(404)
+    return jsonify(deleted=session_id)
+
+
+@app.get("/api/sessions/<session_id>/harmony")
+def saved_harmony(session_id):
+    """The saved key and chords, as /api/harmony gives them. Chords that were off when it was saved are found
+    now (if chord estimation is on) and saved too."""
+    s = _saved_or_404(session_id)
+    saved = s["analysis"]
+    chords_on = analysis_settings()["chords"]["on"]
+    if chords_on and saved.get("chords") is None:
+        saved["chords"] = harmony.analyse(audio_path(f"saved/{session_id}/{s['analysis_audio']}"))["chords"]
+        saved_sessions.update_analysis(SAVED_DIR, session_id, saved)
+    return jsonify(key=saved.get("key"), chords=saved.get("chords") if chords_on else None,
+                   section_keys=saved.get("section_keys"), available=harmony.available())
+
+
+@app.get("/api/sessions/<session_id>/beats")
+def saved_beats(session_id):
+    """The saved beats, as /api/beats gives them (found now and saved if they were off when it was saved)."""
+    s = _saved_or_404(session_id)
+    if not analysis_settings()["beats"]["on"]:
+        return jsonify(None)
+    saved = s["analysis"]
+    if saved.get("beats") is None:
+        saved["beats"] = harmony.beats(audio_path(f"saved/{session_id}/{s['analysis_audio']}"), _analysis_ranges(s)[1])
+        saved_sessions.update_analysis(SAVED_DIR, session_id, saved)
+    return jsonify(saved["beats"])
+
 
 @app.get("/api/waveform/<path:filename>")
 def waveform(filename):

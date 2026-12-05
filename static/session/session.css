@@ -8,7 +8,13 @@
 }
 
 /* Live microphone waveform */
+/* Top row: mic icon, mic waveform (takes the room), turn box */
+.live-row { display: flex; align-items: center; gap: 16px; }
+.mic-icon { flex: none; display: flex; color: var(--color-muted); transition: color 0.15s; }
+.mic-icon svg { width: 22px; height: 30px; }
+.mic-icon.on { color: var(--color-accent); }
 .mic-scope {
+  flex: 1; min-width: 0;
   position: relative;
   background: var(--color-panel);
   border: 1px solid var(--color-line);
@@ -22,6 +28,42 @@
   font-size: 13px; color: var(--color-muted);
 }
 .mic-scope-hint[hidden] { display: none; }
+/* Call and response: whose turn it is, in its own box the height of the mic waveform (96px canvas + borders) */
+.turn {
+  flex: 0 0 clamp(260px, 30%, 400px);
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  height: 98px; padding: 0 16px; box-sizing: border-box; text-align: center; overflow: hidden;
+  container-type: inline-size;  /* sizes below follow the box's width (cqi), so everything fits however narrow */
+  background: var(--color-panel); border: 1px solid var(--color-line); border-radius: var(--radius-panel);
+  transition: background 0.12s, border-color 0.12s, color 0.12s;
+}
+.turn[hidden] { display: none; }
+.turn p { margin: 0; }
+.turn-kicker { font-size: 12px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-muted); }
+.turn-label { font-size: min(34px, 12cqi); white-space: nowrap; line-height: 1; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-muted); }
+/* One dot per beat of the turn: they shrink (and their gaps) to share the box's width, however many there are */
+.turn-beats { display: flex; justify-content: center; width: 100%; gap: clamp(2px, 2cqi, 8px); }
+.turn-beats:empty { display: none; }
+.turn-beats i { flex: 0 1 12px; min-width: 0; aspect-ratio: 1; border-radius: 50%; background: var(--color-accent-ink); }
+.turn-beats i.done { opacity: 0.25; }
+/* Very long turns: a bar that empties instead of dots */
+.turn-beats b { flex: 0 1 70%; height: 8px; border-radius: 4px; background:
+  linear-gradient(to right, rgb(0 0 0 / 0.2) var(--done), var(--color-accent-ink) var(--done)); }
+/* Count-in: the number is the thing to read */
+.turn[data-turn="soon"] { border-color: var(--color-accent); }
+.turn[data-turn="soon"] .turn-kicker { color: var(--color-ink); }
+.turn[data-turn="soon"] .turn-label { font-size: min(52px, 18cqi); color: var(--color-accent); animation: turn-pop 0.25s ease-out; }
+@keyframes turn-pop { from { transform: scale(1.35); opacity: 0.5; } to { transform: scale(1); opacity: 1; } }
+/* The player's turn: the whole box lights up */
+.turn[data-turn="you"] { background: var(--color-accent); border-color: var(--color-accent); box-shadow: 0 0 32px rgb(255 106 26 / 0.35); }
+.turn[data-turn="you"] .turn-kicker, .turn[data-turn="you"] .turn-label { color: var(--color-accent-ink); }
+.turn[data-turn="idle"] .turn-label { font-size: min(28px, 10cqi); }
+.turn-kicker { white-space: nowrap; font-size: min(12px, 4.5cqi); }
+/* Narrow windows: the turn box gets its own full-width line under the mic waveform */
+@media (max-width: 640px) {
+  .live-row { flex-wrap: wrap; }
+  .turn { flex-basis: 100%; }
+}
 
 /* Playback widget */
 .player {
@@ -41,7 +83,7 @@
   border-radius: var(--radius-panel);
   overflow: hidden;
 }
-.timeline canvas { display: block; width: 100%; height: 180px; cursor: ew-resize; touch-action: none; }
+.timeline canvas { display: block; width: 100%; height: 200px; cursor: ew-resize; touch-action: none; }
 /* Loading overlay over the timeline while the backing track is generated */
 .loading {
   position: absolute; inset: 0;

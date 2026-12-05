@@ -4,7 +4,10 @@
    Menu toggles set cookies (analysis_<name>=on|off), which the server reads to skip analysis that is turned off,
    and fire an "analysis-settings" event on window so an open page can follow straight away. #}
 <header class="mh-topbar">
-  <a class="mh-brand" href="/start">Music Hackspace</a>
+  <nav class="mh-nav">
+    <a class="mh-brand" href="/start">Music Hackspace</a>
+    <a class="mh-link" href="/my-sessions">My sessions</a>
+  </nav>
   <div class="mh-menu">
     <button class="mh-menu-button" type="button" aria-label="Menu" aria-expanded="false" aria-controls="mh-menu-panel">
       {% include "icons/bars.svg" %}
@@ -31,7 +34,10 @@
     background: #15181c; border-bottom: 1px solid #2a3038; color: #e6e8eb;
     font-family: "Geist", ui-sans-serif, system-ui, sans-serif; font-size: 14px; line-height: 1.4;
   }
+  .mh-nav { display: flex; align-items: baseline; gap: 20px; }
   .mh-brand { color: inherit; text-decoration: none; font-weight: 600; letter-spacing: 0.01em; }
+  .mh-link { color: #99a2ad; text-decoration: none; }
+  .mh-link:hover { color: #e6e8eb; }
   .mh-menu { position: relative; }
   .mh-menu-button {
     display: grid; place-items: center; width: 36px; height: 36px; padding: 0;
