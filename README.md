@@ -101,6 +101,9 @@ app.py                    # routes: pages + POST /api/generate + POST /api/analy
 services/stable_audio.py  # Stable Audio wrapper (api + local backends)
 services/improv/          # player analysis: recording -> style -> who to jam with (docs/player-analysis.md)
 tests/                    # pytest tests/test_analysis.py
+services/loops/           # POST /api/loops: backing loop + call-and-response layer
+tests/loops/              # python -m pytest tests (fake backend, no model needed)
+scripts/bench_loops.py    # timings + checks for /api/loops with the real backend
 templates/                # base.html + session; start and complete are generated from start-page/
 start-page/               # React source of /start and /complete (npm run build)
 static/style.css
@@ -112,13 +115,56 @@ static/style.css
 
 Tracks are saved in `audio/` (git-ignored). `duration` is capped to what the backend can make (api 190 s, `small-music` 120 s, `medium` 380 s). The filename comes from the prompt and length, so the same request again reuses the saved file instead of generating (and paying) again.
 
+### `POST /api/loops`
+
+One seamless backing loop from the start page's settings (the same fields as `sessionParams()` in `start-page/src/lib/jam.ts`). In call mode the loop also has **calls**: the player's own instrument plays a phrase, then the band plays on alone for the same length while the player answers. Several different calls take turns, then the loop repeats.
+
+```json
+{"prompt": "<buildPrompt() text, optional>", "instrument": "guitar", "artists": "Ed Sheeran", "genres": "Pop",
+ "key": "E major", "tempo": 100, "mode": "call", "bars": 2, "seed": 7, "backend": "auto"}
+```
+
+- `mode`: `play` (8-bar backing only) or `call`. `bars` (call mode): trading 1, 2 or 4 bars, default 2.
+- Loop length in call mode = 2 × `bars` × variations (1s → 4 calls, 2s → 2, 4s → 2), so at least 8 bars.
+- The prompt's "moving through distinct sections" clause is replaced with "one steady groove throughout". Without a prompt one is built from genres, artist tags, key and tempo.
+- 400 for bad input (key, tempo outside 40–240, bars not 1/2/4, loop over 110 s); 502 if generation fails.
+- Files are written to `audio/loops/<id>/` (gitignored).
+
+Response (trimmed):
+
+```json
+{"id": "3f2a9c1b7e44", "backend": "local", "seed": 7, "bpm": 100, "key": "E major", "bars": 8, "seconds": 19.2,
+ "bar_seconds": 2.4, "instrument": "guitar", "trading_bars": 2,
+ "backing_url": "/media/loops/3f2a9c1b7e44/backing.wav",
+ "call_url": "/media/loops/3f2a9c1b7e44/call.wav",
+ "mix_url": "/media/loops/3f2a9c1b7e44/mix.wav",
+ "call_regions": [{"start": 0.0, "end": 4.8, "bars": [1, 2], "variation": 0},
+                  {"start": 9.6, "end": 14.4, "bars": [5, 6], "variation": 1}],
+ "gap_regions": [{"start": 4.8, "end": 9.6, "bars": [3, 4]}, {"start": 14.4, "end": 19.2, "bars": [7, 8]}],
+ "prompts": {"backing": "...", "call": "<the backing prompt with a solo electric guitar lead lick instead of no lead melody>"},
+ "check": {"bpm_found": 100.0, "bpm_ok": true, "key_found": "E major", "key_ok": true, "key_fit": 0.80, "tail_ok": true,
+           "backing_attempts": 1, "call_key_fits": [0.89, 0.91], "calls_in_key": true, "call_attempts": 1},
+ "file": "loops/3f2a9c1b7e44/backing.wav", "audioUrl": "/media/loops/3f2a9c1b7e44/mix.wav", "waveformUrl": "...",
+ "warnings": [], "timings": {"load": 0.0, "backing": 4.0, "call": 6.8, "checks": 0.03, "save": 0.03}}
+```
+
+How it is made (`services/loops/generate.py`):
+
+1. **Backing**: text-to-audio from the start page's prompt, 2 bars longer than the loop and cut (the model writes an ending near the length it is given). Regenerated (new seed, up to 3 tries) if its key is wrong or its last bar still fades out.
+2. **Calls, local model**: the backing goes back into the model and only the call bars are regenerated, with the player's instrument added (call prompt = backing prompt with the lead swapped in for "no lead melody"). So the calls follow the band's chords, tone and groove, and the player's bars are the exact backing. A call that is off key (vs the scale, or the backing's own fit in those bars) is regenerated alone, in context, up to 4 passes. `mix.wav` is what to play; `call.wav` is only roughly the lead alone (the model also re-plays the band in the call bars).
+3. **Calls, API**: separate phrases (text-to-audio) placed on the grid, because API inpaint takes one region per request and is far more expensive.
+4. **Checks** (`services/loops/checks.py`): tempo, `check_key` (detected key and key fit: the share of pitch energy on the scale's notes, usable on any audio), loop-end fade. Failing ones add `warnings`.
+
+`STABLE_AUDIO_BACKEND=auto` (default) uses the local model if it loads, otherwise the API, with a warning.
+
 `POST /api/analyse` (multipart: `audio` file + start-page settings `root`, `mode`, `tempo`, `artists`, `genres`, `instrument`, plus an optional `hero`) → the player's style, three matches to jam with (mirror, stretch, foil) and the path of jams to their hero. Needs `pip install -r requirements-analysis.txt` and `bash scripts/setup_analysis_data.sh`; see [docs/player-analysis.md](docs/player-analysis.md).
 
 ## Session page
 
-`/session` gets its backing track in one of two ways:
+`/session` gets its backing track in one of three ways:
 
-- From START: `/session?prompt=...&duration=...` shows "Generating…", calls `/api/generate`, then plays the result.
+- From START (the query has `mode=play|call`): shows "Generating your loop…", posts the settings to `/api/loops`, then plays the mix on repeat with the call / "you" regions on the timeline. The chord metrics use the backing stem.
+- `/session?prompt=...&duration=...` without `mode`: shows "Generating…", calls `/api/generate`, then plays one full-length track.
 - For testing without generating: `/session?file=<name>` plays any file you put in `audio/` (wav, flac or ogg).
 
 The **Finish** button goes to `/complete` with the same settings (`/complete?file=...&key=...&tempo=...`).

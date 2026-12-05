@@ -123,3 +123,6 @@
 .band-mute svg { width: 24px; height: 24px; }
 .band-mute:disabled { color: var(--color-muted); opacity: 0.45; }
 .band-mute[aria-pressed="true"] { background: var(--color-raised); color: var(--color-accent); }
+
+.loop-info { margin: 0 0 8px; font-size: 13px; color: var(--color-muted); }
+.loop-info code { font-family: var(--font-mono); }
