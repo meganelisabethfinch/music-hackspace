@@ -15,7 +15,7 @@ class Timeline {
     this.secondsVisible = secondsVisible;
     this.time = 0;
     this.waveform = null;   // { start, per_second, peaks }
-    this.sections = [];     // [{ start, end, label }]
+    this.sections = [];     // chord regions: [{ start, end, label }]
     this.onSeek = () => {};
     this.colors = {
       past: css("--color-accent"), future: css("--color-line-strong"), ink: css("--color-ink"),
@@ -73,24 +73,33 @@ class Timeline {
     const { ctx, width: w, height: h, colors } = this;
     if (!w) return;
     ctx.clearRect(0, 0, w, h);
-    const mid = h / 2 - 8;
+    const top = this.sections.length ? 26 : 0;  // room for the chord labels
+    const mid = top + (h - 24 - top) / 2;
 
-    // Sections: shaded bands with a label.
-    ctx.font = `11px ${css("--font-mono")}`;
+    // Chord regions: alternate regions shaded, a line at each change, and the chord name (clipped to the
+    // region, so short chords don't overlap their neighbours).
     this.sections.forEach((s, i) => {
       const x0 = this.xAt(s.start), x1 = this.xAt(s.end);
       if (x1 < 0 || x0 > w) return;
-      if (i % 2 === 0) { ctx.fillStyle = colors.band; ctx.fillRect(x0, 0, x1 - x0, h); }
-      ctx.fillStyle = colors.muted;
-      ctx.fillText(s.label ?? "", Math.max(x0, 0) + 6, 14);
+      if (i % 2 === 0) { ctx.fillStyle = colors.band; ctx.fillRect(x0, 0, x1 - x0, h - 24); }
+      ctx.fillStyle = colors.line;
+      ctx.fillRect(x0, 0, 1, h - 24);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x0, 0, x1 - x0, h); ctx.clip();
+      const tx = Math.max(x0, 0) + 6;
+      ctx.fillStyle = colors.ink;
+      ctx.font = `600 13px ${css("--font-sans")}`;
+      ctx.fillText(s.label, tx, 18);
+      ctx.restore();
     });
+    ctx.font = `11px ${css("--font-mono")}`;
 
     // Waveform: mirrored bars, played part in the accent colour.
     const bar = 2, gap = 1, dt = (bar + gap) / this.pxPerSecond;
     for (let x = 0; x < w; x += bar + gap) {
       const t = this.timeAt(x);
       if (t < 0) continue;
-      const amp = this.peakAt(t, t + dt) * (mid - 12);
+      const amp = this.peakAt(t, t + dt) * ((h - 24 - top) / 2 - 6);
       ctx.fillStyle = t < this.time ? colors.past : colors.future;
       ctx.fillRect(x, mid - amp, bar, Math.max(1, amp * 2));
     }
@@ -202,7 +211,7 @@ function showStatus(text, { error = false, html = false } = {}) {
   if (html) statusEl.innerHTML = text; else statusEl.textContent = text;
 }
 
-// Spinner and running timer over the timeline, from START until the track is ready to play.
+// Spinner and running timer over the timeline, from START until the track and its analysis are ready.
 const loading = {
   el: document.getElementById("loading"),
   title: document.getElementById("loading-title"),
@@ -302,18 +311,57 @@ const clock = document.getElementById("clock");
 const micScope = new MicScope(document.getElementById("mic-scope"), document.getElementById("mic-scope-hint"));
 let track = null;
 
-loadTrack().then(t => {
+// Once the track exists, the loading overlay goes through the preparation steps in order, each with its own
+// title (the timer keeps running from the start); Play is enabled when all are done. Add later steps (e.g.
+// beat info) to the list.
+loadTrack().then(async t => {
   if (!t) return;
   track = t;
-  if (!loading.el.hidden) loading.show("Loading your backing track");
-  audio.addEventListener("canplay", () => { loading.hide(); playButton.disabled = false; }, { once: true });
-  audio.addEventListener("error", () => {
-    loading.hide();
-    showStatus("Could not load the backing track.", { error: true });
-  }, { once: true });
   audio.src = t.audioUrl;
+  const audioReady = new Promise((resolve, reject) => {
+    audio.addEventListener("canplay", resolve, { once: true });
+    audio.addEventListener("error", () => reject(new Error("Could not load the backing track.")), { once: true });
+  });
   fetch(t.waveformUrl).then(r => r.json()).then(w => timeline.setWaveform(w));
+  const steps = [
+    ["Loading your backing track", () => audioReady],
+    ["Loading chords…", () => loadHarmony(t)],
+  ];
+  try {
+    for (const [title, run] of steps) {
+      loading.show(title);
+      await run();
+    }
+    playButton.disabled = false;
+  } catch (e) {
+    showStatus(e.message, { error: true });
+  } finally {
+    loading.hide();
+  }
 });
+
+// Key and chords of the backing track (from /api/harmony): chords become regions on the timeline. Either is
+// missing if the server lacks the package that estimates it (or the analysis fails); the page then just goes
+// without, so this never fails the loading steps.
+const harmonyEl = document.getElementById("harmony");
+async function loadHarmony(t) {
+  if (!t.harmonyUrl) return;
+  try {
+    const h = await (await fetch(t.harmonyUrl)).json();
+    const parts = [];
+    if (h.key) parts.push(`Key <strong>${h.key}</strong>`);
+    // A loop's call/"you" regions already mark the timeline; they take precedence over the chords.
+    if (h.chords && !timeline.sections.length) {
+      const chords = h.chords.filter(c => c.label !== "N");
+      timeline.setSections(chords);
+      timeline.draw();
+      parts.push(`${chords.length} chords`);
+    }
+    harmonyEl.innerHTML = parts.join(" · ");
+  } catch {
+    harmonyEl.textContent = "";
+  }
+}
 
 timeline.onSeek = t => {
   audio.currentTime = Math.min(t, audio.duration || t);

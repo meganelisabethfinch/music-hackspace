@@ -73,6 +73,19 @@ Do 2b (it installs everything 2a does), and add `STABILITY_API_KEY` to `.env`. `
 sets the default; a single request can use the other with `"backend": "api"` or `"backend": "local"`
 (see [API](#api)).
 
+### Key and chord estimation (optional)
+
+`requirements.txt` installs [madmom](https://github.com/CPJKU/madmom) (chords with their boundaries, and
+the key) and [Essentia](https://essentia.upf.edu) (the key, used if madmom is missing). `/session` uses them
+to show the backing track's key and its chords on the timeline. Both are optional: if one doesn't install,
+remove its line from `requirements.txt`, and the app skips what it provides rather than failing.
+
+- madmom is installed from GitHub, as its PyPI release doesn't build on Python 3.10+. To use your own
+  clone instead, fetch its models and install it in editable mode:
+  `git -C /path/to/madmom submodule update --init`, then `python -m pip install -e /path/to/madmom`.
+- `GET /api/harmony/<file>` returns `{key, chords: [{start, end, label}], available}`. The first request
+  for a track takes a few seconds (about 10 s more while madmom loads its models); the result is cached.
+
 ### 3. Run
 
 ```bash
@@ -99,6 +112,7 @@ The build also copies `start-page/public/static/start/` (pad photos, `artists.js
 ```
 app.py                    # routes: pages + POST /api/generate + POST /api/analyse
 services/stable_audio.py  # Stable Audio wrapper (api + local backends)
+services/harmony.py       # key and chords of a backing track (madmom / essentia, both optional)
 services/improv/          # player analysis: recording -> style -> who to jam with (docs/player-analysis.md)
 tests/                    # pytest tests/test_analysis.py
 services/loops/           # POST /api/loops: backing loop + call-and-response layer

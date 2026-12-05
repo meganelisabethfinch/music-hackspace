@@ -12,6 +12,7 @@ import numpy as np  # noqa: E402
 from flask import Flask, abort, jsonify, redirect, render_template, request, send_from_directory, url_for  # noqa: E402
 from werkzeug.security import safe_join  # noqa: E402
 
+from services import harmony  # noqa: E402
 from services import loops  # noqa: E402
 from services import session as sessions  # noqa: E402
 from services import stable_audio  # noqa: E402
@@ -52,12 +53,15 @@ def start():
 
 
 def track_info(filename: str) -> dict:
-    """What the session page needs to play a backing track in audio/, and start its chord analysis."""
-    sessions.prepare_backing(audio_path(filename))
+    """What the session page needs to play a backing track in audio/, and start its analysis."""
+    path = audio_path(filename)
+    sessions.prepare_backing(path)
+    harmony.prepare(path)
     return {
         "file": filename,
         "audioUrl": url_for("media", filename=filename),
         "waveformUrl": url_for("waveform", filename=filename),
+        "harmonyUrl": url_for("harmony_of", filename=filename),
     }
 
 
@@ -135,6 +139,13 @@ def waveform(filename):
     start = request.args.get("start", 0.0, type=float)
     end = request.args.get("end", None, type=float)
     return jsonify(sessions.waveform_peaks(audio_path(filename), start, end))
+
+
+@app.get("/api/harmony/<path:filename>")
+def harmony_of(filename):
+    """Key and chords of a backing track: {key, chords: [{start, end, label}], available}. key or chords is
+    null when the package that estimates it (madmom, or essentia for the key) is not installed."""
+    return jsonify(**harmony.analyse(audio_path(filename)), available=harmony.available())
 
 
 @app.post("/api/metrics/sessions")
