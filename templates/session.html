@@ -16,6 +16,17 @@
       <button id="play" class="play" aria-label="Play">Play</button>
       <span class="clock" id="clock">0:00 / 0:00</span>
     </div>
+    {# Mute individual instruments in the backing band. Not wired up yet: disabled. #}
+    <div class="band" role="group" aria-label="Mute backing band instruments">
+      {% for id, label, icon in [("drums", "Drums", "drum"), ("bass", "Bass", "guitar"),
+                                 ("guitar", "Guitar", "guitar"), ("keys", "Keys", "keyboard")] %}
+      <button class="band-mute" data-instrument="{{ id }}" aria-pressed="false" disabled
+              title="Mute {{ label | lower }} (coming soon)">
+        {% include "icons/" ~ icon ~ ".svg" %}
+        <span>{{ label }}</span>
+      </button>
+      {% endfor %}
+    </div>
   </main>
 </div>
 <script id="session-config" type="application/json">{{ config | tojson }}</script>

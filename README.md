@@ -25,7 +25,7 @@ cp .env.example .env    # choose the backend; add STABILITY_API_KEY if using the
 python app.py
 ```
 
-Open http://localhost:5000 (it redirects to `/start`).
+Open http://localhost:5001 (it redirects to `/start`). Set `PORT` in `.env` to use another port; avoid 5000 on macOS, where the AirPlay Receiver answers with 403.
 
 ### Model weights
 

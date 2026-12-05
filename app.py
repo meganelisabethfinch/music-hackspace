@@ -115,4 +115,5 @@ def generate():
 
 
 if __name__ == "__main__":
-    app.run(debug=os.getenv("FLASK_DEBUG") == "1", port=5000)
+    # Not 5000: macOS's AirPlay Receiver listens there and answers 403.
+    app.run(debug=os.getenv("FLASK_DEBUG") == "1", port=int(os.getenv("PORT", "5001")))
