@@ -19,6 +19,7 @@ needs stable_audio_3 (local backend, see README) and demucs installed.
 usage: python scripts/call_response.py --out audio/cr_4s \
          --bpm 120 --bars 8 --pattern CCGG --key "E major" --instrument "electric guitar"
 """
+import importlib.util
 from typing import Callable, Optional, Sequence, Tuple
 
 import numpy as np
@@ -63,8 +64,15 @@ def lead_stem(instrument: str) -> str:
 _SEPARATOR = None
 
 
+def demucs_available() -> bool:
+    return importlib.util.find_spec("demucs") is not None
+
+
 def demucs_lead(instrument: str) -> Optional[Callable[[np.ndarray, int], np.ndarray]]:
-    """lead(audio [channels, samples], sr) -> that instrument's stem of the audio, same shape. Loads demucs once."""
+    """lead(audio [channels, samples], sr) -> that instrument's stem of the audio, same shape. Loads demucs once.
+    None if demucs is not installed: call_bars then keeps everything the inpaint changed instead."""
+    if not demucs_available():
+        return None
     stem = lead_stem(instrument)
 
     def lead(audio: np.ndarray, sr: int) -> np.ndarray:

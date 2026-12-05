@@ -464,3 +464,9 @@ def test_calls_repeat_through_sections_except_in_transitions(out_dir):
     assert len(loop.gaps) == 12
     for c in loop.calls:
         assert not any(c.start < t.end and t.start < c.end for t in loop.transitions)
+
+
+def test_calls_without_demucs_still_work_and_warn(out_dir):
+    fake = FakeBackend()
+    loop = generate_loop(spec_from_params(call_params(2)), "local", choose=lambda pref, w: fake, out_dir=out_dir)
+    assert loop.calls and any("demucs is not installed" in w for w in loop.warnings)

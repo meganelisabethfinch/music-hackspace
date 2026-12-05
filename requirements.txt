@@ -12,7 +12,10 @@ pytest        # tests/ (python -m pytest tests)
 essentia      # key, used when madmom is missing
 madmom @ git+https://github.com/CPJKU/madmom   # chords and key; the PyPI release (0.16.1) does not build on Python 3.10+
 
-demucs==4.1.0   # local backend: separates the call's lead from the inpaint (scripts/call_response.py)
+# Optional: local backend, call mode (scripts/call_response.py). Separates the call's lead from the inpaint, so only
+# the lead is added over the untouched backing. Without it, the calls keep everything the model redrew in the call
+# bars. Downloads its separation model (htdemucs_6s) on first use.
+demucs==4.1.0
 
 # Local backend only: your stable-audio-3 checkout, installed in editable mode. Set STABLE_AUDIO_PATH first
 # (see README). Using only the API backend? Delete or comment out this line.

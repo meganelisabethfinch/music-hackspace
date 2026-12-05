@@ -179,7 +179,8 @@ def generate_calls_on_backing(spec: LoopSpec, backend: Backend, backing: np.ndar
     calls = spec.call.calls(spec.grid)
     spans = [(_samples(r.start, sr), min(n, _samples(r.end, sr))) for r in calls]
     current = backing.copy()
-    lead = call_response.demucs_lead(INSTRUMENTS[spec.call.instrument][0])  # keep only the lead; backing untouched
+    # Keep only the lead, over the untouched backing. Without demucs (optional): keep all the inpaint changed.
+    lead = call_response.demucs_lead(INSTRUMENTS[spec.call.instrument][0])
     best = [(False, -1.0)] * len(calls)
     todo, attempt = list(range(len(calls))), 0
     while todo and attempt < CALL_ATTEMPTS:
@@ -326,7 +327,8 @@ def _render_part(spec: LoopSpec, backend: Backend, timings: dict, prompts: dict)
             prompts["call"] = call_response.lead_prompt(INSTRUMENTS[spec.call.instrument][0], spec.grid.bpm,
                                                         spec.grid.key)
             heard, call_fits, call_attempts = generate_calls_on_backing(spec, backend, backing, prompts["call"])
-            call = heard - backing  # exactly the separated lead (x LEAD_GAIN); the backing is untouched
+            # the separated lead (x LEAD_GAIN) over the untouched backing; without demucs, all the inpaint changed
+            call = heard - backing
         else:  # API: separate phrases placed on the grid
             prompts["call"] = call_prompt(spec.call, spec.grid)
             call, call_fits, call_attempts = generate_call_phrases(spec, backend, backing.shape[0], prompts["call"])
@@ -427,6 +429,9 @@ def _render(spec: LoopSpec, backend: Backend, out_dir: Path, timings: dict) -> L
         calls = [c for c in calls if not any(c.start < t.end and t.start < c.end for t in transitions)]
 
     warnings = []
+    if spec.call and backend.max_regions is None and not call_response.demucs_available():
+        warnings.append("demucs is not installed, so the calls keep everything the model redrew in the call bars "
+                        "(the band too), not just the lead.")
     for i, p in enumerate(parts):
         prefix = f"Section {i + 1}: " if spec.sections > 1 else ""
         warnings += [prefix + w for w in _warnings_for(p.check, spec)]

@@ -86,3 +86,12 @@ class FakeBackend:
 def out_dir(tmp_path, monkeypatch):
     monkeypatch.setattr(generate, "OUTPUT_DIR", tmp_path)
     return tmp_path
+
+
+@pytest.fixture(autouse=True)
+def no_demucs(monkeypatch):
+    """The tests use FakeBackend, not the model: never load (or download) demucs. Calls keep all the inpaint
+    changed, as without demucs installed."""
+    from scripts import call_response
+
+    monkeypatch.setattr(call_response, "demucs_available", lambda: False)
