@@ -3,6 +3,7 @@ import pytest
 import soundfile as sf
 
 from services.loops import generate
+from scripts import call_response
 from services.loops.generate import call_envelope, generate_loop, spec_from_params
 from services.loops.prompts import backing_prompt, call_prompt
 from services.loops.types import CallPattern, Grid, Key, LoopError, default_variations
@@ -124,7 +125,9 @@ def test_local_call_loop_gates_gaps_to_zero(out_dir):
         h, b = heard[round(g.start * SR):round(g.end * SR)], backing[round(g.start * SR):round(g.end * SR)]
         assert np.allclose(h, b * (h * b).sum() / (b * b).sum(), atol=2e-4)
     assert fake.calls[1][0] == "inpaint" and loop.prompts["call"].endswith("E major")
-    assert "solo electric guitar playing a short melodic lead lick" in loop.prompts["call"]
+    assert loop.prompts["call"].startswith("a unique solo electric guitar lead playing a short melodic lick over the top")
+    assert loop.prompts["backing"] not in loop.prompts["call"]  # the backing is in the inpaint source, not the prompt
+    assert loop.prompts["call"] == call_response.lead_prompt("electric guitar", 100, "E major")
     assert set(loop.timings) >= {"load", "backing", "call", "checks", "save"}
 
 
