@@ -4,8 +4,8 @@ The approach: A and B are both finished loops; we generate a transition that smo
 1. B is made on its own (generate._render, one section), so it is fully the new style and is saved like any loop
    (a live transition can start from it next).
 2. The transition is generated between them by Stable Audio inpainting: the model gets [the end of A][the gap,
-   `bars` long][the start of B] (CONTEXT_BARS either side) and regenerates only the gap, mostly from the audio:
-   a short TRANSITION_PROMPT and cfg 1 (no extra pull towards the text). The gap holds A's last bars, not silence: silence
+   `bars` long][the start of B] (CONTEXT_BARS either side) and regenerates only the gap, from the audio and a
+   prompt describing B (transition_prompt), so B's sound comes in early in the transition rather than at its end. The gap holds A's last bars, not silence: silence
    leaks into the context and the model starts the transition with a pause.
 3. The clip the page plays: [A exactly as heard][transition][one pass of B exactly as its mix.wav]. The page can
    switch to it at the same position, and loop B after it.
@@ -22,6 +22,7 @@ from typing import List, Optional
 import numpy as np
 
 from . import generate as gen
+from .prompts import INSTRUMENTS, tags_for
 from .types import Loop, LoopError, Region
 
 _LOOP_ID = re.compile(r"^[0-9a-f]{12}$")
@@ -29,8 +30,7 @@ _LOOP_ID = re.compile(r"^[0-9a-f]{12}$")
 _STYLE_FIELDS = ("artists", "genres", "key", "tempo", "instrument")
 _PARAM_FIELDS = _STYLE_FIELDS + ("prompt", "mode", "bars", "variations", "seed")
 MAX_TRANSITION_BARS = 4
-TRANSITION_PROMPT = "smooth gradual transition"
-TRANSITION_CFG = 1.0  # the transition comes mostly from A and B's audio, not the text
+TRANSITION_CFG = 2.0  # enough pull towards B's description to bring it in early; the audio still leads
 
 
 class UnknownLoop(LookupError):
@@ -103,6 +103,21 @@ def mix_scale(backing: np.ndarray, mix: np.ndarray, calls: List[Region], sr: int
     return float((b * m).sum() / denom) if denom > 0 else 1.0
 
 
+def transition_prompt(b) -> str:
+    """The transition's prompt: a smooth, gradual transition that brings in B's genres and sound (its artists'
+    tags, without the player's instrument) early, in B's tempo and key. B's description comes first so it weighs
+    most."""
+    parts = ["TrackType: Music", "smooth gradual transition"]
+    if b.style.genres:
+        parts.append(f"bringing in {', '.join(g.lower() for g in b.style.genres)} early")
+    parts += tags_for(b.style.artists, b.instrument)
+    name = INSTRUMENTS.get(b.instrument, (b.instrument,))[0]
+    if name:
+        parts.append(f"no {name}")
+    parts += ["no lead melody", f"{b.grid.bpm:g} BPM", str(b.grid.key)]
+    return ", ".join(parts)
+
+
 @dataclass
 class LiveTransition:
     from_id: str
@@ -167,7 +182,7 @@ def live_transition(data: dict, out_dir: Optional[Path] = None) -> LiveTransitio
     gap = gen._samples(bars * bar, sr)  # at the old tempo
     region = Region(old_seconds, old_seconds + gap / sr, (total_bars + 1, total_bars + bars))
 
-    # 2. Inpaint the gap in [end of A][gap][start of B], mostly from the audio.
+    # 2. Inpaint the gap in [end of A][gap][start of B], with a prompt describing B.
     t = time.perf_counter()
     context = gen._samples(gen.CONTEXT_BARS * bar, sr)
     before = old_backing[:, np.arange(n1 - context, n1) % n1]  # wraps round if the old track is short
@@ -175,7 +190,7 @@ def live_transition(data: dict, out_dir: Optional[Path] = None) -> LiveTransitio
     # The gap is regenerated whatever it holds; A's last bars, as silence there makes the model start with a pause.
     filler = old_backing[:, np.arange(n1 - gap, n1) % n1]
     window = np.concatenate([before, filler, after], axis=1)
-    prompt = TRANSITION_PROMPT
+    prompt = transition_prompt(new_spec)
     out = backend.inpaint(window, [(context / sr, (context + gap) / sr)], prompt,
                           new_spec.seed + 3, TRANSITION_CFG)
     timings["transition"] = time.perf_counter() - t
