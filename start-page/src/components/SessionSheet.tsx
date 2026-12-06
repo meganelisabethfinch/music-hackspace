@@ -65,7 +65,7 @@ export function SessionSheet({ state, onStart }: { state: JamState; onStart: () 
             <span className="font-mono">{state.root ? `${state.root} ${state.mode}` : "Any"}</span>
           </Row>
           <Row label="Tempo">
-            <span className="font-mono">{p.tempo} BPM</span>
+            <span className="font-mono">{p.anyTempo ? "Any" : `${p.tempo} BPM`}</span>
           </Row>
           <Row label="Length"><span className="font-mono">{formatLength(p.seconds)}</span></Row>
           <Row label="Sections"><span className="font-mono text-[13px] leading-snug">{sectionsNote(state)}</span></Row>

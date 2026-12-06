@@ -1102,6 +1102,8 @@ audio.addEventListener("ended", () => {
 // The take: while the backing track plays, the mic is also recorded, one clip per stretch of playing (Play to
 // Pause). Finish joins the clips into one mono WAV (the analysis can't read the browser's own WebM/MP4),
 // saves it with POST /api/takes and hands its URL to /complete as ?recording=, where it is analysed.
+// Each clip starts when the backing starts sounding: the recorder is started on "play" (when playback is asked
+// for), so whatever it caught before "playing" (when the backing is actually heard) is cut off.
 // ---------------------------------------------------------------------------------------------------------
 const MAX_TAKE_SECONDS = 10 * 60;
 const clips = [];
@@ -1112,9 +1114,18 @@ function startRecording() {
   if (!micStream || recorder || typeof MediaRecorder === "undefined") return;
   const r = new MediaRecorder(micStream);
   const chunks = [];
+  let recordingAt = null, backingAt = null;  // event times (ms): the recorder started, the backing was heard
+  r.onstart = e => { recordingAt = e.timeStamp; };
+  const heard = e => { backingAt = e.timeStamp; };
+  audio.addEventListener("playing", heard, { once: true });
   r.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
   recorderStopped = new Promise(resolve => {
-    r.onstop = () => { if (chunks.length) clips.push(new Blob(chunks, { type: r.mimeType })); resolve(); };
+    r.onstop = () => {
+      audio.removeEventListener("playing", heard);
+      const lead = recordingAt !== null && backingAt !== null ? Math.max(0, backingAt - recordingAt) / 1000 : 0;
+      if (chunks.length) clips.push({ blob: new Blob(chunks, { type: r.mimeType }), lead });
+      resolve();
+    };
   });
   r.start();
   recorder = r;
@@ -1132,11 +1143,12 @@ async function takeWav() {
   const ctx = audioContext ?? new AudioContext();
   const parts = [];
   for (const clip of clips) {
-    const buf = await ctx.decodeAudioData(await clip.arrayBuffer());
-    const mono = new Float32Array(buf.length);
+    const buf = await ctx.decodeAudioData(await clip.blob.arrayBuffer());
+    const skip = Math.min(buf.length, Math.round(clip.lead * buf.sampleRate));  // before the backing was heard
+    const mono = new Float32Array(buf.length - skip);
     for (let ch = 0; ch < buf.numberOfChannels; ch++) {
       const data = buf.getChannelData(ch);
-      for (let i = 0; i < data.length; i++) mono[i] += data[i] / buf.numberOfChannels;
+      for (let i = 0; i < mono.length; i++) mono[i] += data[skip + i] / buf.numberOfChannels;
     }
     parts.push(mono);
   }

@@ -63,7 +63,7 @@ export function Settings({ state, dispatch }: { state: JamState; dispatch: (a: S
         </div>
       </Module>
 
-      <Module label="Tempo" htmlFor="tempo" readout={`${p.tempo} BPM`}>
+      <Module label="Tempo" htmlFor="tempo" readout={p.anyTempo ? "Any" : `${p.tempo} BPM`}>
         <div className="flex items-center gap-3">
           <LitButton
             lit={tempoAuto}
@@ -72,7 +72,7 @@ export function Settings({ state, dispatch }: { state: JamState; dispatch: (a: S
             onClick={() => dispatch({ type: "tempo", value: tempoAuto ? p.tempo : null })}
             className={`h-[30px] shrink-0 rounded-control px-3 text-xs font-medium ${tempoAuto ? "" : "border border-line bg-panel-2 text-muted hover:text-ink"} disabled:cursor-not-allowed disabled:opacity-60`}
           >
-            Auto
+            Any
           </LitButton>
           <input
             id="tempo"

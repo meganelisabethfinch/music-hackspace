@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { initialState, reducer, sessionParams, promptSettings, INSTRUMENTS, INSTRUMENT_IDS, exchanges, exchangesNote, TRADING, DEFAULT_BARS, tradingNote, tradingSummary, startStatus, plan, lockedSetting, sectionsNote, sectionBarsUsed, type Action, type JamState } from "../src/lib/jam";
+import { initialState, reducer, sessionParams, promptSettings, INSTRUMENTS, INSTRUMENT_IDS, exchanges, exchangesNote, TRADING, DEFAULT_BARS, tradingNote, tradingSummary, startStatus, plan, anyTempo, lockedSetting, sectionsNote, sectionBarsUsed, type Action, type JamState } from "../src/lib/jam";
 
 const run = (...actions: Action[]): JamState => actions.reduce(reducer, initialState);
 // The arithmetic tests below are written for 2 sections of 16 bars (the defaults are 1 section of 8 bars).
@@ -34,13 +34,13 @@ describe("sessionParams", () => {
     const p = roundTrip(run({ type: "instrument", name: "Guitar" }, { type: "genre", name: "Jazz" }));
     expect(p.prompt).toBeUndefined();
     expect(p.key).toBeUndefined();
-    expect(p.tempo).toBe("100");
+    expect(p.tempo).toBe(String(anyTempo(initialState.seed)));  // tempo Any: the one picked, always sent
   });
 
   it("the prompt preview asks with the same settings as START", () => {
     const s = run({ type: "instrument", name: "Saxophone" }, { type: "genre", name: "Jazz" }, { type: "root", value: "Eb" });
-    expect(promptSettings(s)).toEqual({ instrument: "sax", artists: "", genres: "Jazz", key: "Eb major", tempo: "100",
-      seed: String(s.seed) });
+    expect(promptSettings(s)).toEqual({ instrument: "sax", artists: "", genres: "Jazz", key: "Eb major",
+      tempo: String(plan(s).tempo), seed: String(s.seed) });
     expect(promptSettings(initialState).key).toBe("");  // any key: the server picks it from the seed
   });
 
@@ -97,10 +97,24 @@ describe("session mode", () => {
 });
 
 describe("tempo, length and sections", () => {
-  it("defaults: 1 section of 8 bars at 100 BPM, 0:19, nothing locked", () => {
-    expect(initialState).toMatchObject({ sections: 1, sectionBars: 8 });
-    expect(plan(initialState)).toMatchObject({ tempo: 100, sections: 1, seconds: 19.2, error: "" });
+  it("defaults: 1 section of 8 bars at any tempo, nothing locked", () => {
+    expect(initialState).toMatchObject({ sections: 1, sectionBars: 8, tempo: null });
+    expect(plan(initialState)).toMatchObject({ sections: 1, error: "", anyTempo: true });
     expect(lockedSetting(initialState)).toBeNull();
+  });
+  it("tempo Any: picked from the seed (75-130 BPM, the same each time), and the length agrees with it exactly", () => {
+    const tempos = new Set<number>();
+    for (let seed = 0; seed < 300; seed++) {
+      const s = { ...initialState, seed }, p = plan(s);
+      expect(p.tempo).toBe(anyTempo(seed));
+      expect(Number.isInteger(p.tempo) && p.tempo >= 75 && p.tempo <= 130).toBe(true);
+      expect(p.seconds).toBeCloseTo(p.sections * 8 * 4 * 60 / p.tempo, 9);  // bars x beats at that tempo
+      tempos.add(p.tempo);
+    }
+    expect(tempos.size).toBeGreaterThan(40);  // spread over the range
+    const set = run({ type: "tempo", value: 120 });
+    expect(plan(set)).toMatchObject({ tempo: 120, anyTempo: false });  // a chosen tempo isn't Any
+    expect(plan(run({ type: "length", value: 1 })).anyTempo).toBe(false);  // nor one that fits the length
   });
   it("length + sections -> tempo: 2 x 16 bars in 1 min is 128 BPM, and the tempo is locked", () => {
     const s = run16({ type: "length", value: 1 });
@@ -145,7 +159,8 @@ describe("exchanges", () => {
   it("per pass: 2 sections x 16 bars of 2-bar trading is 8 exchanges", () => {
     const s = run16({ type: "sessionMode", value: "call" });
     expect(exchanges(s)).toBe(8);
-    expect(exchangesNote(s)).toBe("8 exchanges per pass (1:17) at 100 BPM.");
+    expect(exchangesNote(reducer(s, { type: "tempo", value: 100 }))).toBe("8 exchanges per pass (1:17) at 100 BPM.");
+    expect(exchangesNote(s)).toMatch(/^8 exchanges per pass \(\d:\d\d\)\.$/);  // tempo Any: no BPM
   });
 });
 

@@ -140,7 +140,16 @@ export const initialState: JamState = {
 // ---- tempo, length and sections ----
 // One pass of the track is sections x section bars of 4/4, so length = sections * bars * 4 beats * 60 / tempo. Any
 // two settings fix the third; the tempo always goes to the model, so the loop it makes is the length we cut.
-export const TEMPO_MIN = 60, TEMPO_MAX = 180, DEFAULT_TEMPO = 100, MAX_SECTIONS = 4;
+export const TEMPO_MIN = 60, TEMPO_MAX = 180, MAX_SECTIONS = 4;
+// Tempo "Any": one picked from the seed in this range (the same seed, the same tempo, so what's shown is what's sent).
+export const ANY_TEMPO_MIN = 75, ANY_TEMPO_MAX = 130;
+export function anyTempo(seed: number): number {
+  let x = (seed ^ 0x9e3779b9) >>> 0;  // one round of a 32-bit hash: spreads neighbouring seeds apart
+  x = Math.imul(x ^ (x >>> 16), 0x85ebca6b) >>> 0;
+  x = Math.imul(x ^ (x >>> 13), 0xc2b2ae35) >>> 0;
+  x = (x ^ (x >>> 16)) >>> 0;
+  return ANY_TEMPO_MIN + (x % (ANY_TEMPO_MAX - ANY_TEMPO_MIN + 1));
+}
 export const SECTION_BARS = [8, 16, 32];
 export const LENGTHS = [0.5, 1, 1.5, 2, 3, 4, 5, 6];  // minutes
 export type Setting = "tempo" | "length" | "sections";
@@ -162,12 +171,15 @@ export function lockedSetting(s: JamState): Setting | null {
   return unset.length === 1 ? unset[0] : null;
 }
 
-export interface Plan { tempo: number; sections: number; seconds: number; derived: Setting[]; error: string }
+// anyTempo: the tempo was picked at random (tempo "Any", and the length and sections don't decide it).
+export interface Plan { tempo: number; sections: number; seconds: number; derived: Setting[]; error: string; anyTempo: boolean }
 
 export const formatLength = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
 
-// What will be generated. Unset settings follow from the set ones; with fewer than two set, the tempo defaults to
-// DEFAULT_TEMPO and the sections to as many as fit the length (or 1).
+// What will be generated. Unset settings follow from the set ones; with fewer than two set, the tempo is picked at
+// random (anyTempo) and the sections are as many as fit the length (or 1). The tempo is always a whole number of BPM,
+// and the length follows exactly from it (sections x bars x 4 beats), so the loop the model is asked for (its tempo in
+// the prompt) is the length it is cut to.
 export function plan(s: JamState): Plan {
   const bars = sectionBarsUsed(s), beats = bars * 4;
   const target = s.length === null ? null : s.length * 60;
@@ -177,7 +189,7 @@ export function plan(s: JamState): Plan {
     tempo = Math.round(sections * beats * 60 / target);
     derived.push("tempo");
   } else if (sections === null && target !== null) {
-    const t = tempo ?? DEFAULT_TEMPO;
+    const t = tempo ?? anyTempo(s.seed);
     sections = Math.min(MAX_SECTIONS, Math.max(1, Math.round(target * t / (beats * 60))));
     derived.push("sections");
     if (tempo === null) {  // only the length set: the tempo that fits it exactly, if it's in range
@@ -185,7 +197,7 @@ export function plan(s: JamState): Plan {
       derived.push("tempo");
     }
   } else {
-    if (tempo === null) { tempo = DEFAULT_TEMPO; derived.push("tempo"); }
+    if (tempo === null) { tempo = anyTempo(s.seed); derived.push("tempo"); }
     if (sections === null) { sections = 1; derived.push("sections"); }
   }
   if (s.length === null || !derived.includes("length")) derived.push("length");
@@ -198,7 +210,8 @@ export function plan(s: JamState): Plan {
     error = `${formatLength(target)} at ${tempo} BPM is more than ${MAX_SECTIONS} sections of ${bars} bars. ` +
       "Pick a shorter length, a slower tempo or longer sections.";
   }
-  return { tempo, sections, seconds, derived: [...new Set(derived)].filter(d => s[d] === null), error };
+  const random = s.tempo === null && target === null;  // nothing else decides it
+  return { tempo, sections, seconds, derived: [...new Set(derived)].filter(d => s[d] === null), error, anyTempo: random };
 }
 
 export function tagsFor(s: JamState, a: string): string[] {
@@ -260,7 +273,7 @@ export function artistTags(s: JamState): { kept: string[]; removed: string[] } {
 export function sectionsNote(s: JamState): string {
   const p = plan(s), bars = sectionBarsUsed(s);
   const what = p.sections === 1 ? `One section of ${bars} bars` : `${p.sections} sections of ${bars} bars`;
-  return `${what} at ${p.tempo} BPM: ${formatLength(p.seconds)}, then it repeats.`;
+  return `${what}${p.anyTempo ? "" : ` at ${p.tempo} BPM`}: ${formatLength(p.seconds)}, then it repeats.`;
 }
 
 // One exchange is a call plus a reply: 2 * bars bars. Counted over one pass of the track.
@@ -270,7 +283,8 @@ export function exchanges(s: JamState): number {
 }
 
 export function exchangesNote(s: JamState): string {
-  return `${exchanges(s)} exchanges per pass (${formatLength(plan(s).seconds)}) at ${plan(s).tempo} BPM.`;
+  const p = plan(s);
+  return `${exchanges(s)} exchanges per pass (${formatLength(p.seconds)})${p.anyTempo ? "" : ` at ${p.tempo} BPM`}.`;
 }
 
 export function startStatus(s: JamState): { disabled: boolean; hint: string } {
