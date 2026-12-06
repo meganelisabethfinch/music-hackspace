@@ -79,6 +79,7 @@ def index():
 
 @app.route("/start")
 def start():
+    stable_audio.preload_local_model()  # in the background: ready, or nearly, by the time the session needs it
     return render_template("start.html")
 
 

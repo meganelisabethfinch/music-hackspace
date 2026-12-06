@@ -64,7 +64,7 @@ STABLE_AUDIO_LOCAL_MODEL=small-music    # or small-sfx; medium needs a CUDA GPU
   (`~/.cache/huggingface/hub`, e.g. from running stable-audio-3 before). `.env.example` sets
   `HF_HUB_OFFLINE=1`, so the app only ever uses the cached copy. If you don't have the weights yet,
   set `HF_HUB_OFFLINE=0` for the first run to let it download them.
-- **Speed:** the model loads on the first request (~20 s) and stays in memory, so later requests take
+- **Speed:** the model starts loading in the background when `/start` is opened (unless `STABLE_AUDIO_BACKEND=api`), so it is usually ready by the time the session asks for a loop; otherwise it loads on the first request (~20 s). It stays in memory, so later requests take
   a few seconds.
 
 ### Both backends

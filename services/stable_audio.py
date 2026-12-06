@@ -9,6 +9,7 @@ Choose the backend with STABLE_AUDIO_BACKEND=api|local (or per call).
          first request and kept in memory. Pick it with STABLE_AUDIO_LOCAL_MODEL.
 """
 import hashlib
+import logging
 import os
 import re
 import sys
@@ -131,6 +132,29 @@ def local_model():
     """The loaded local model (loads on first call). Hold `local_lock` while generating with it."""
     with _local_lock:
         return _get_local_model()
+
+
+_preloading = False
+
+
+def preload_local_model() -> None:
+    """Start loading the local model in the background, once: the start page calls this, so the model is loaded (or
+    on its way) by the time the session asks for a loop. Nothing when STABLE_AUDIO_BACKEND=api. A failure is logged
+    and left for the generation to report (the next visit to the start page tries again)."""
+    global _preloading
+    if _preloading or _local_model is not None or os.getenv("STABLE_AUDIO_BACKEND", "auto").lower() == "api":
+        return
+    _preloading = True
+
+    def load():
+        global _preloading
+        try:
+            local_model()
+        except Exception:
+            logging.getLogger(__name__).exception("preloading the local Stable Audio model failed")
+            _preloading = False
+
+    threading.Thread(target=load, name="preload-stable-audio", daemon=True).start()
 
 
 local_lock = _local_lock
