@@ -20,6 +20,7 @@ from services import saved_sessions  # noqa: E402
 from services import loops  # noqa: E402
 from services import session as sessions  # noqa: E402
 from services import stable_audio  # noqa: E402
+from scripts import call_response  # noqa: E402
 
 app = Flask(__name__)
 
@@ -38,19 +39,23 @@ SESSION_METRICS = {
 }
 
 
-# Analysis the user can turn off in the site menu (templates/topbar.html), so the server doesn't spend time on what
-# isn't shown. Stored in cookies (absent = on); unavailable without the package that does it (madmom).
-ANALYSIS_OPTIONS = {"beats": "Beat tracking", "chords": "Chord estimation", "sections": "Sections"}
-# Options that need no package (display only): always available.
-ALWAYS_AVAILABLE = {"sections"}
+# Switches in the site menu (templates/topbar.html): analysis the server can skip when it isn't shown, what the
+# timeline shows, and steps of generation that can be skipped to save time. Stored in cookies (absent = on);
+# unavailable (and off) without the package that does it. name: (menu group, label, package needed or None).
+ANALYSIS_OPTIONS = {
+    "beats": ("Backing track info", "Beat tracking", "madmom"),
+    "chords": ("Backing track info", "Chord estimation", "madmom"),
+    "sections": ("Backing track info", "Sections", None),
+    "separation": ("Generation", "Stem separation", "demucs"),
+}
 
 
 def analysis_settings() -> dict:
-    """{name: {"label", "available", "on"}} for each option, for this request."""
-    available = {**harmony.available(), **{name: True for name in ALWAYS_AVAILABLE}}
-    return {name: {"label": label, "available": available[name],
+    """{name: {"group", "label", "needs", "available", "on"}} for each option, for this request."""
+    available = {**harmony.available(), "sections": True, "separation": call_response.demucs_available()}
+    return {name: {"group": group, "label": label, "needs": needs, "available": available[name],
                    "on": available[name] and request.cookies.get(f"analysis_{name}") != "off"}
-            for name, label in ANALYSIS_OPTIONS.items()}
+            for name, (group, label, needs) in ANALYSIS_OPTIONS.items()}
 
 
 @app.context_processor
@@ -397,6 +402,7 @@ def create_loop():
     JSON: prompt, instrument, artists, genres, key, tempo, mode (play|call), bars (1|2|4), seed, backend,
     take (optional: one id per press of START; repeating a take returns its loop instead of generating again)."""
     data = request.get_json(silent=True) or {}
+    data["separation"] = analysis_settings()["separation"]["on"]  # the site menu's switch (call mode, local model)
     take = re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("take", "")))[:32]
     if not take:
         return _create_loop(data)
@@ -451,6 +457,7 @@ def create_transition():
     (1-4, default 2); backend (default: the old loop's). Returns {transition: the clip to switch to, loop: the new
     loop, same shape as /api/loops}."""
     data = request.get_json(silent=True) or {}
+    data["separation"] = analysis_settings()["separation"]["on"]  # the site menu's switch, for the new loop
     try:
         t = loops.live_transition(data, out_dir=AUDIO_DIR / "loops")
     except loops.UnknownLoop as e:

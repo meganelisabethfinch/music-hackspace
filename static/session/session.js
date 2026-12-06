@@ -4,9 +4,36 @@ const config = JSON.parse(document.getElementById("session-config").textContent)
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const formatTime = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
 
+// A stretch of the timeline played from one audio file: its track placed at `origin` (seconds on the timeline),
+// repeating every `period` seconds if it loops, up to `until` (where the next layer takes over; Infinity for the
+// last). A session starts with one; each live "Next section" adds the run-in to the new section (the old track up to
+// its last transition, then the new transition: a layer cut from the old one, `source`) and the new loop.
+function newLayer(props = {}) {
+  return {
+    origin: 0, until: Infinity, period: null, waveform: null, track: null,
+    chords: [], beats: [], turns: [], structure: { sections: [], transitions: [] },
+    key: { regions: [], keys: [], whole: null, meters: [], extra: "" },
+    firstLetter: 0,    // section letters carry on across layers: A, B, then C for the next section
+    continues: false,  // its origin follows on from the layer before (not a fresh start of a loop)
+    source: null,      // { layer, before }: shows that layer's chords, beats and turns up to `before` (s)
+    ...props,
+  };
+}
+
+// A layer's chords, beats or turns (regions in the layer's own time). A layer cut from another shows that one's up
+// to the cut.
+function layerData(L, name) {
+  if (!L.source) return L[name];
+  const { layer, before } = L.source;
+  return layer[name].filter(r => (r.start ?? r.time) < before).map(r => (r.end > before ? { ...r, end: before } : r));
+}
+const layerKey = L => (L.source ? L.source.layer.key : L.key);
+const localTime = (L, t) => (L.period ? (((t - L.origin) % L.period) + L.period) % L.period : t - L.origin);
+
 // ---------------------------------------------------------------------------------------------------------
 // Timeline: the playhead stays in the centre and the waveform scrolls past it. Nothing assumes the audio has
-// an end, so the same view works for streamed audio. Click to jump, drag to scrub.
+// an end, so the same view works for streamed audio. Click to jump, drag to scrub. Time on the timeline runs on
+// from the start of the session, through every layer (above).
 // ---------------------------------------------------------------------------------------------------------
 class Timeline {
   constructor(canvas, { secondsVisible = 20 } = {}) {
@@ -14,12 +41,8 @@ class Timeline {
     this.ctx = canvas.getContext("2d");
     this.secondsVisible = secondsVisible;
     this.time = 0;
-    this.waveform = null;   // { start, per_second, peaks }
-    this.sections = [];     // regions (chords, or a loop's call/"you" bars): [{ start, end, label }]
-    this.period = null;     // a looping track's length (s): waveform and regions repeat, so time runs on endlessly
-    this.structure = { sections: [], transitions: [] };  // a multi-section track: [{ start, end }], in order
-    this.beats = [];        // [{ time, beat }], beat 1 = a bar line, in time order
-    this.turns = [];        // call and response: [{ start, end, kind: "call" | "you" }]
+    this.layers = [newLayer()];
+    this.showStructure = true;  // the "Sections" switch in the site menu
     this.onSeek = () => {};
     this.colors = {
       past: css("--color-accent"), future: css("--color-line-strong"), ink: css("--color-ink"),
@@ -30,18 +53,54 @@ class Timeline {
     this.bindPointer();
   }
 
-  setWaveform(waveform) { this.waveform = waveform; }
-  setSections(sections) { this.sections = sections; }
-  setPeriod(period) { this.period = period || null; }
-  setStructure(sections = [], transitions = []) { this.structure = { sections, transitions }; }
-  showStructure = true;  // the "Sections" switch in the site menu
-  setBeats(beats) { this.beats = beats || []; }
-  setTurns(turns) { this.turns = turns || []; }
+  get first() { return this.layers[0]; }
+  layerAt(t) { return this.layers.find(L => t >= L.origin && t < L.until) ?? this.layers[this.layers.length - 1]; }
   setTime(time) { this.time = time; this.draw(); }
+
+  // Where the layer's track starts (on the timeline) for each repeat of it that overlaps a..b.
+  offsets(L, a, b) {
+    b = Math.min(b, L.until);
+    if (L.origin >= b || L.until <= a) return [];
+    if (!L.period) return [L.origin];
+    const out = [];
+    for (let k = Math.max(0, Math.floor((a - L.origin) / L.period)); L.origin + k * L.period < b; k++) {
+      out.push(L.origin + k * L.period);
+    }
+    return out;
+  }
+  // Beats with a < time <= b, on the timeline: [{ time, beat }] in order.
+  beatsBetween(a, b) {
+    const out = [];
+    for (const L of this.layers) {
+      const beats = layerData(L, "beats");
+      for (const o of this.offsets(L, a, b)) {
+        for (const x of beats) {
+          const t = o + x.time;
+          if (t > a && t <= b && t < L.until) out.push({ time: t, beat: x.beat });
+        }
+      }
+    }
+    return out.sort((x, y) => x.time - y.time);
+  }
+  // Call / "you" turns overlapping a..b, on the timeline: [{ start, end, kind }] in order.
+  turnsBetween(a, b) {
+    const out = [];
+    for (const L of this.layers) {
+      const turns = layerData(L, "turns");
+      for (const o of this.offsets(L, a, b)) {
+        for (const r of turns) {
+          const start = o + r.start, end = Math.min(o + r.end, L.until);
+          if (end > a && start < b && start < L.until) out.push({ ...r, start, end });
+        }
+      }
+    }
+    return out.sort((x, y) => x.start - y.start);
+  }
 
   get pxPerSecond() { return this.width / this.secondsVisible; }
   timeAt(x) { return this.time + (x - this.width / 2) / this.pxPerSecond; }
   xAt(t) { return this.width / 2 + (t - this.time) * this.pxPerSecond; }
+  xIn(t) { return Math.max(-1, Math.min(this.width + 1, this.xAt(t))); }  // on screen (for Infinity ends)
 
   resize() {
     const dpr = window.devicePixelRatio || 1;
@@ -70,13 +129,36 @@ class Timeline {
     });
   }
 
+  // Chord regions: alternate regions shaded, a line at each change, and the chord name (clipped to the region, so
+  // short chords don't overlap their neighbours).
+  drawChords(L, offsets, lane, bottom) {
+    const { ctx, width: w, height: h, colors } = this;
+    const chords = layerData(L, "chords");
+    offsets.forEach(offset => chords.forEach((region, i) => {
+      const x0 = this.xIn(region.start + offset), x1 = this.xIn(Math.min(region.end + offset, L.until));
+      if (x1 < 0 || x0 > w) return;
+      if (i % 2 === 0) { ctx.fillStyle = colors.band; ctx.fillRect(x0, lane, x1 - x0, bottom - lane); }
+      ctx.fillStyle = colors.line;
+      ctx.fillRect(x0, lane, 1, bottom - lane);
+      ctx.save();
+      ctx.beginPath(); ctx.rect(x0, 0, x1 - x0, h); ctx.clip();
+      ctx.fillStyle = colors.ink;
+      ctx.font = `600 13px ${css("--font-sans")}`;
+      ctx.fillText(region.label, Math.max(x0, 0) + 6, lane + 18);
+      ctx.restore();
+    }));
+  }
+
   // Sections and transitions: a strip above the ruler (a block per section, "Section A", and an accent block per
   // transition, "→ B", the section it leads into), a line across the timeline where each section starts, a
-  // dashed one where its transition starts, and a faint accent tint over each transition.
-  drawStructure(offsets, bottom, strip) {
-    const { ctx, width: w, height: h, colors } = this;
-    const { sections, transitions } = this.structure;
-    const letter = i => String.fromCharCode(65 + (i % sections.length));
+  // dashed one where its transition starts, and a faint accent tint over each transition. A layer without sections
+  // is one section. Letters carry on across layers.
+  drawStructure(L, offsets, bottom, strip) {
+    const { ctx, width: w, colors } = this;
+    const { transitions } = L.structure;
+    const sections = L.structure.sections.length ? L.structure.sections
+      : [{ start: 0, end: L.period ?? L.until - L.origin }];
+    const letter = i => String.fromCharCode(65 + ((L.firstLetter + i) % 26));
     const y = bottom, label = (text, x0, x1, color) => {
       ctx.save();
       ctx.beginPath(); ctx.rect(x0, y, x1 - x0, strip); ctx.clip();
@@ -87,21 +169,22 @@ class Timeline {
     };
     offsets.forEach(offset => sections.forEach((section, i) => {
       const t = transitions[i];
-      const x0 = this.xAt(section.start + offset), x1 = this.xAt(section.end + offset);
+      const x0 = this.xIn(section.start + offset), x1 = this.xIn(section.end + offset);
       if (x1 < 0 || x0 > w) return;
-      const xt = t ? this.xAt(t.start + offset) : x1;
+      const xt = t ? this.xIn(t.start + offset) : x1;
       ctx.fillStyle = colors.raised;
       ctx.fillRect(x0, y + 2, xt - x0, strip - 4);
       label(section.label ?? `Section ${letter(i)}`, x0, xt, colors.muted);
       if (t) {
+        const xe = this.xIn(t.end + offset);
         ctx.save();
         ctx.fillStyle = colors.past;
         ctx.globalAlpha = 0.07;
-        ctx.fillRect(xt, 0, x1 - xt, bottom);
+        ctx.fillRect(xt, 0, xe - xt, bottom);
         ctx.globalAlpha = 0.3;
-        ctx.fillRect(xt, y + 2, x1 - xt, strip - 4);
+        ctx.fillRect(xt, y + 2, xe - xt, strip - 4);
         ctx.restore();
-        label(t.label ?? `→ ${letter(i + 1)}`, xt, x1, colors.ink);
+        label(t.label ?? `→ ${letter((i + 1) % sections.length)}`, xt, xe, colors.ink);
         ctx.strokeStyle = colors.lineStrong;
         ctx.setLineDash([3, 3]);
         ctx.beginPath(); ctx.moveTo(xt + 0.5, 0); ctx.lineTo(xt + 0.5, y + strip); ctx.stroke();
@@ -113,11 +196,12 @@ class Timeline {
   }
 
   // Call and response: a lane along the top with grey "Listen" blocks for the calls and orange "Your turn" blocks.
-  drawTurns(offsets, y, lane) {
+  drawTurns(L, offsets, y, lane) {
     const { ctx, width: w, colors } = this;
+    const turns = layerData(L, "turns");
     for (const offset of offsets) {
-      for (const turn of this.turns) {
-        const x0 = this.xAt(turn.start + offset), x1 = this.xAt(turn.end + offset);
+      for (const turn of turns) {
+        const x0 = this.xIn(turn.start + offset), x1 = this.xIn(Math.min(turn.end + offset, L.until));
         if (x1 < 0 || x0 > w) continue;
         const you = turn.kind === "you";
         ctx.fillStyle = you ? colors.past : colors.raised;
@@ -136,36 +220,29 @@ class Timeline {
 
   // Beats: a faint line through the waveform at each bar line, and a tick at the bottom of the waveform for every
   // beat (taller on bar lines). Only the beats in view are drawn.
-  drawBeats(offsets, top, bottom) {
-    const { ctx, width: w, colors } = this;
-    const lo = this.timeAt(0), hi = this.timeAt(w);
-    for (const offset of offsets) {
-      let i = this.beats.findIndex(b => b.time + offset >= lo);
-      if (i < 0) continue;
-      for (; i < this.beats.length && this.beats[i].time + offset <= hi; i++) {
-        const { time, beat } = this.beats[i], x = Math.round(this.xAt(time + offset));
-        if (beat === 1) {
-          ctx.fillStyle = colors.lineStrong;
-          ctx.globalAlpha = 0.6;
-          ctx.fillRect(x, top, 1, bottom - top);
-          ctx.globalAlpha = 1;
-        }
-        ctx.fillStyle = beat === 1 ? colors.muted : colors.lineStrong;
-        const tick = beat === 1 ? 10 : 5;
-        ctx.fillRect(x, bottom - tick, 1, tick);
+  drawBeats(top, bottom) {
+    const { ctx, colors } = this;
+    for (const { time, beat } of this.beatsBetween(this.timeAt(0), this.timeAt(this.width))) {
+      const x = Math.round(this.xAt(time));
+      if (beat === 1) {
+        ctx.fillStyle = colors.lineStrong;
+        ctx.globalAlpha = 0.6;
+        ctx.fillRect(x, top, 1, bottom - top);
+        ctx.globalAlpha = 1;
       }
+      ctx.fillStyle = beat === 1 ? colors.muted : colors.lineStrong;
+      const tick = beat === 1 ? 10 : 5;
+      ctx.fillRect(x, bottom - tick, 1, tick);
     }
   }
 
-  peakAt(t0, t1) {
-    const w = this.waveform;
+  // The loudest point of the layer's waveform between t0 and t1 (timeline time; a loop wraps, computed per bar
+  // drawn, nothing is copied). A layer cut from another uses that one's waveform until its own has loaded.
+  peakAt(L, t0, t1) {
+    const w = L.waveform ?? L.source?.layer.waveform;
     if (!w) return 0;
-    if (this.period) {  // wrap into the loop (computed per bar drawn, nothing is copied)
-      const wrapped = ((t0 % this.period) + this.period) % this.period;
-      t1 = wrapped + (t1 - t0);
-      t0 = wrapped;
-    }
-    const a = Math.floor((t0 - w.start) * w.per_second), b = Math.ceil((t1 - w.start) * w.per_second);
+    const a0 = localTime(L, t0);
+    const a = Math.floor((a0 - w.start) * w.per_second), b = Math.ceil((a0 + (t1 - t0) - w.start) * w.per_second);
     let peak = 0;
     for (let i = Math.max(0, a); i < Math.min(w.peaks.length, b); i++) peak = Math.max(peak, w.peaks[i]);
     return peak;
@@ -175,78 +252,62 @@ class Timeline {
     const { ctx, width: w, height: h, colors } = this;
     if (!w) return;
     ctx.clearRect(0, 0, w, h);
-    const lane = this.turns.length ? 24 : 0;                        // call / your-turn lane, at the very top
-    const top = lane + (this.sections.length ? 26 : 0);             // then room for the chord labels
-    const strip = this.showStructure && this.structure.sections.length > 1 ? 20 : 0;  // the section strip
-    const bottom = h - 24 - strip;                                  // the waveform sits between top and bottom
+    const lo = this.timeAt(0), hi = this.timeAt(w);
+    const visible = this.layers.filter(L => L.until > lo && L.origin < hi);
+    const lane = visible.some(L => layerData(L, "turns").length) ? 24 : 0;     // call / your-turn lane, at the top
+    const top = lane + (visible.some(L => layerData(L, "chords").length) ? 26 : 0);  // then the chord labels
+    const strip = this.showStructure &&
+      (this.layers.length > 1 || visible.some(L => L.structure.sections.length > 1)) ? 20 : 0;  // section strip
+    const bottom = h - 24 - strip;                                             // the waveform: top to bottom
     const mid = top + (bottom - top) / 2;
 
-    // A looping track repeats its regions: draw them for each repetition in view (only those).
-    const offsets = [0];
-    if (this.period) {
-      offsets.length = 0;
-      const first = Math.floor(Math.max(0, this.timeAt(0)) / this.period), last = Math.floor(this.timeAt(w) / this.period);
-      for (let k = first; k <= last; k++) offsets.push(k * this.period);
-    }
-
-    // Chord regions: alternate regions shaded, a line at each change, and the chord name (clipped to the
-    // region, so short chords don't overlap their neighbours).
-    offsets.forEach(offset => this.sections.forEach((region, i) => {
-      const s = { ...region, start: region.start + offset, end: region.end + offset };
-      const x0 = this.xAt(s.start), x1 = this.xAt(s.end);
-      if (x1 < 0 || x0 > w) return;
-      if (i % 2 === 0) { ctx.fillStyle = colors.band; ctx.fillRect(x0, lane, x1 - x0, bottom - lane); }
-      ctx.fillStyle = colors.line;
-      ctx.fillRect(x0, lane, 1, bottom - lane);
+    // Each layer's regions, for each repeat of it in view, kept to the layer's own stretch of the timeline.
+    const ticks = [], starts = [];  // ruler: [time on the timeline, time shown]; loop starts: [time, label]
+    for (const L of visible) {
+      const offsets = this.offsets(L, lo, hi);
       ctx.save();
-      ctx.beginPath(); ctx.rect(x0, 0, x1 - x0, h); ctx.clip();
-      const tx = Math.max(x0, 0) + 6;
-      ctx.fillStyle = colors.ink;
-      ctx.font = `600 13px ${css("--font-sans")}`;
-      ctx.fillText(s.label, tx, lane + 18);
+      ctx.beginPath(); ctx.rect(this.xIn(L.origin), 0, this.xIn(L.until) - this.xIn(L.origin), h); ctx.clip();
+      this.drawChords(L, offsets, lane, bottom);
+      if (strip) this.drawStructure(L, offsets, bottom, strip);
+      if (lane) this.drawTurns(L, offsets, 0, lane);
       ctx.restore();
-    }));
-    if (strip) this.drawStructure(offsets, bottom, strip);
-    if (lane) this.drawTurns(offsets, 0, lane);
-    if (this.beats.length) this.drawBeats(offsets, top, bottom);
-    ctx.font = `11px ${css("--font-mono")}`;
+      // The ruler counts from 0:00 at the start of each layer and each repeat of a loop.
+      const span = L.period ?? L.until - L.origin;
+      for (const o of offsets) {
+        const from = Math.max(0, Math.ceil((lo - o) / 5) * 5);
+        for (let t = from; t < span && o + t <= hi && o + t < L.until; t += 5) ticks.push([o + t, t]);
+        if (o > 0 && (L.period || o === L.origin)) starts.push([o, o === L.origin && L.continues ? "▶ new loop" : "↻ loop start"]);
+      }
+    }
+    this.drawBeats(top, bottom);
 
     // Waveform: mirrored bars, played part in the accent colour.
     const bar = 2, gap = 1, dt = (bar + gap) / this.pxPerSecond;
     for (let x = 0; x < w; x += bar + gap) {
       const t = this.timeAt(x);
       if (t < 0) continue;
-      const amp = this.peakAt(t, t + dt) * ((bottom - top) / 2 - 6);
+      const amp = this.peakAt(this.layerAt(t), t, t + dt) * ((bottom - top) / 2 - 6);
       ctx.fillStyle = t < this.time ? colors.past : colors.future;
       ctx.fillRect(x, mid - amp, bar, Math.max(1, amp * 2));
     }
 
-    // Time ruler: a tick and label every 5 s. A looping track's ruler counts from 0:00 again at each repeat, and
-    // the loop start is marked with a line through the timeline.
+    // Time ruler: a tick and label every 5 s, and a line through the timeline where a loop starts again.
+    ctx.font = `11px ${css("--font-mono")}`;
     ctx.fillStyle = colors.muted;
     ctx.strokeStyle = colors.line;
-    const ticks = [];  // [time on the timeline, time shown]
-    for (const offset of offsets) {
-      const span = this.period ?? Infinity;
-      const from = Math.max(0, Math.ceil((this.timeAt(0) - offset) / 5) * 5);
-      for (let t = from; t < span && offset + t <= this.timeAt(w); t += 5) ticks.push([offset + t, t]);
-    }
     for (const [t, shown] of ticks) {
       const x = this.xAt(t);
       ctx.beginPath(); ctx.moveTo(x, h - 22); ctx.lineTo(x, h - 16); ctx.stroke();
       ctx.fillText(formatTime(shown), x - 12, h - 4);
     }
-    if (this.period) {
-      for (const offset of offsets) {
-        const x = this.xAt(offset);
-        if (offset === 0 || x < 0 || x > w) continue;
-        ctx.fillStyle = colors.muted;  // grey, so it can't be mistaken for the (white) playhead
-        ctx.fillRect(x - 1, 0, 2, h - 16);
-        ctx.font = `600 11px ${css("--font-sans")}`;
-        const text = "↻ loop start";
-        ctx.fillText(text, x - ctx.measureText(text).width - 6, bottom - 6);
-        ctx.font = `11px ${css("--font-mono")}`;
-      }
+    for (const [t, text] of starts) {
+      const x = this.xAt(t);
+      if (x < 0 || x > w) continue;
+      ctx.fillStyle = colors.muted;  // grey, so it can't be mistaken for the (white) playhead
+      ctx.fillRect(x - 1, 0, 2, h - 16);
+      ctx.font = `600 11px ${css("--font-sans")}`;
+      ctx.fillText(text, x - ctx.measureText(text).width - 6, bottom - 6);
+      ctx.font = `11px ${css("--font-mono")}`;
     }
 
     // Playhead.
@@ -383,31 +444,38 @@ function describeLoop(d) {
 }
 
 // ---------------------------------------------------------------------------------------------------------
-// Live transitions ("Next section"): POST /api/transitions makes a new loop in the chosen style, and a clip
-// [this track exactly as heard][the transition, inpainted between them][one pass of the new loop]. When it
-// is ready the page switches to the clip at the same position (or, if the transition is already behind, at the
-// next repeat), then loops the new loop. One <audio> element, so there can be a tiny gap at each switch.
+// Live transitions ("Next section"): POST /api/transitions makes a new loop in the chosen style and a clip
+// [this track up to its last transition][a new transition into the new loop][one pass of the new loop]. The new
+// transition takes the place of the track's last one (which led back to its start): A → B → [b→c] → C, then C
+// loops. Nothing is reset: the timeline runs on, showing what is coming as soon as it is ready. Playback moves to
+// the clip at the same position if this pass hasn't reached the old last transition yet, or else at the end of
+// this pass; at the end of the clip the new loop plays on repeat. One <audio> element, so there can be a tiny gap
+// at each switch.
 // ---------------------------------------------------------------------------------------------------------
 let currentLoop = null;
-let nextUp = null;   // { phase: "armed" | "clip", transition, loop, switched }
+let nextUp = null;   // { phase: "armed" | "clip", transition, loop, old, run, next } (layers: playing, run-in, new)
 const nextForm = document.getElementById("next-section");
 const nextStatus = document.getElementById("next-section-status");
-const nowEl = document.getElementById("now-playing");
 const nowNext = document.getElementById("now-next");
 
 const styleName = d => [...(d.artists || []), ...(d.genres || [])].join(" · ") || "the next section";
-function setNowPlaying(d) {
-  if (!nowEl) return;
-  document.getElementById("now-artist").textContent = d.artists?.length ? d.artists.join(", ") : "–";
-  document.getElementById("now-genre").textContent = d.genres?.length ? d.genres.join(", ") : "–";
-  document.getElementById("now-key").textContent = d.key;
-  document.getElementById("now-bpm").textContent = d.bpm;
-  nowEl.hidden = false;
-}
 function setNext(text) {
   if (!nowNext) return;
   nowNext.textContent = text || "";
   nowNext.hidden = !text;
+}
+
+const sectionCount = L => Math.max(1, L.structure.sections.length);
+
+// The run-in's sections: the old track's, its last one now ending with the new transition (labelled with the new
+// section's letter) in place of the old last transition.
+function runInStructure(old, tr, letter) {
+  const b = tr.bridge;
+  const sections = old.structure.sections.length ? old.structure.sections.map(s => ({ ...s })) : [{ start: 0, end: b.start }];
+  sections[sections.length - 1].end = b.end;
+  const transitions = sections.map((s, i) => (i === sections.length - 1
+    ? { start: b.start, end: b.end, label: `→ ${letter}` } : old.structure.transitions[i]));
+  return { sections, transitions };
 }
 
 nextForm?.addEventListener("submit", async e => {
@@ -427,20 +495,7 @@ nextForm?.addEventListener("submit", async e => {
     });
     const d = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(d.error || `request failed (${response.status})`);
-    nextUp = { phase: "armed", transition: d.transition, loop: d.loop, switched: false };
-    const warn = d.transition.warnings.length ? ` ⚠ ${d.transition.warnings.join(" ")}` : "";
-    const at = audio.currentTime, bridgeAt = d.transition.bridge.start;
-    if (at < bridgeAt - 0.5) {  // the transition is still ahead in this pass: switch now, same position
-      nextStatus.textContent = `Ready.${warn}`;
-      playClip(at);
-    } else if (audio.paused) {
-      nextStatus.textContent = `Ready. Press Play to hear the transition.${warn}`;
-      playClip(0);
-    } else {  // already in (or past) the transition bars: switch at the next repeat
-      audio.loop = false;
-      nextStatus.textContent = `Ready: the transition comes after this pass.${warn}`;
-      setNext(`Next: ${styleName(d.loop)} · ${d.loop.key} · ${d.loop.bpm} BPM`);
-    }
+    arm(d);
   } catch (err) {
     nextStatus.textContent = `Could not make the next section: ${err.message}`;
     button.disabled = false;
@@ -449,54 +504,72 @@ nextForm?.addEventListener("submit", async e => {
   }
 });
 
-function swapTo(url, loop, at = 0) {
+// The next section is ready: lay it out on the timeline after the playing loop, and switch playback to the clip
+// now (same position) or at the end of this pass.
+function arm(d) {
+  const tr = d.transition;
+  const old = timeline.layerAt(playhead.time);
+  const period = playhead.period ?? audio.duration;
+  const passStart = playhead.base + playhead.laps * period;
+  const now = audio.currentTime < tr.bridge.start - 0.5;  // this pass hasn't reached the transition yet
+  const origin = now ? passStart : passStart + period;
+  const letter = String.fromCharCode(65 + ((old.firstLetter + sectionCount(old)) % 26));
+  const run = newLayer({
+    origin, until: origin + tr.switch_at, source: { layer: old, before: tr.bridge.start },
+    firstLetter: old.firstLetter, structure: runInStructure(old, tr, letter),
+  });
+  const next = newLayer({ origin: run.until, period: tr.new_seconds, continues: true,
+                          firstLetter: old.firstLetter + sectionCount(old) });
+  old.until = origin;
+  timeline.layers.push(run, next);
+  applyLoop(d.loop, next);
+  fetch(`/api/waveform/${tr.clip_url.replace(/^\/media\//, "")}`).then(r => r.json()).then(w => { run.waveform = w; });
+  fetch(d.loop.waveformUrl).then(r => r.json()).then(w => { next.waveform = w; });
+  loadHarmony(d.loop, next).then(() => analysis.beats && loadBeats(d.loop, next));
+  nextUp = { phase: "armed", transition: tr, loop: d.loop, old, run, next };
+  const warn = tr.warnings.length ? ` ⚠ ${tr.warnings.join(" ")}` : "";
+  if (now) {
+    nextStatus.textContent = `Ready: Section ${letter} comes in this time round.${warn}`;
+    playClip(audio.currentTime);
+  } else {  // already in (or past) the old last transition: switch at the end of this pass
+    audio.loop = false;
+    playhead.limit = origin - 0.05;  // no seeking past this pass in the old track
+    nextStatus.textContent = `Ready: Section ${letter} comes in next time round.${warn}`;
+  }
+}
+
+// Play another file, keeping the timeline's time: its 0 sits at `base` on the timeline (+ laps x period).
+function swapTo(url, { loop, at = 0, base, period = null, laps = 0 }) {
   const wasPlaying = !audio.paused || audio.ended;
   audio.loop = loop;
   audio.src = url;
-  playhead.laps = 0;
-  playhead.last = at;
+  Object.assign(playhead, { base, period, laps, last: at, hold: at, limit: Infinity });
   audio.addEventListener("loadedmetadata", () => {
     if (at) audio.currentTime = at;
-    timeline.setPeriod(loop ? audio.duration : null);
+    playhead.hold = null;
   }, { once: true });
   metronome.reset();
   if (wasPlaying) audio.play();
 }
 
-// Chords, beats and the key line belong to one track: clear them when switching.
-function clearAnalysis() {
-  timeline.setSections([]);
-  timeline.setBeats([]);
-  metronome.setBeats([]);
-  Object.assign(keyLine, { regions: [], keys: [], whole: null, meters: [], extra: "", shown: null });
-  chordsShown = false;
-}
-
 function playClip(at) {
-  const t = nextUp.transition, b = t.bridge;
+  const { transition: tr, old, run, next } = nextUp;
   nextUp.phase = "clip";
-  swapTo(t.clip_url, false, at);
-  clearAnalysis();
-  timeline.setStructure(
-    [{ start: 0, end: t.switch_at, label: styleName(currentLoop) }, { start: t.switch_at, end: t.seconds, label: styleName(nextUp.loop) }],
-    [{ start: b.start, end: b.end, label: `→ ${styleName(nextUp.loop)}` }],
-  );
-  fetch(`/api/waveform/${t.clip_url.replace(/^\/media\//, "")}`).then(r => r.json()).then(w => timeline.setWaveform(w));
+  const origin = playhead.time - at;  // where the clip's 0 is on the timeline: the start of this pass (or the next)
+  old.until = run.origin = origin;
+  run.until = next.origin = origin + tr.switch_at;
+  swapTo(tr.clip_url, { loop: false, at, base: origin });
 }
 
+// The clip has played through one pass of the new loop: carry on with the loop itself, on repeat.
 function playNewLoop() {
-  const d = nextUp.loop;
+  const { loop: d, next } = nextUp;
   nextUp = null;
   currentLoop = d;
-  swapTo(d.audioUrl, true);
-  clearAnalysis();
-  timeline.setStructure(d.section_regions, d.transition_regions);
-  timeline.setTurns([...(d.call_regions ?? []).map(r => ({ ...r, kind: "call" })),
-                     ...(d.gap_regions ?? []).map(r => ({ ...r, kind: "you" }))].sort((a, b) => a.start - b.start));
-  fetch(d.waveformUrl).then(r => r.json()).then(w => timeline.setWaveform(w));
-  loadHarmony(d).then(() => analysis.beats && loadBeats(d));
-  setNowPlaying(d);
-  setNext("");
+  track = d;  // what Save keeps from now on
+  swapTo(d.audioUrl, { loop: true, base: next.origin, period: next.period, laps: 1 });
+  // Layers long gone from view are dropped, so a long session doesn't pile them up.
+  timeline.layers = timeline.layers.filter(L => L.until > playhead.time - 2 * timeline.secondsVisible);
   nextStatus.textContent = "";
   nextForm.querySelector("button").disabled = false;
 }
@@ -508,31 +581,31 @@ function advanceTransition() {
   return true;
 }
 
-// During the clip: count down to the transition, and switch the top bar when the new section starts.
+// While a new section is on its way: count down to its transition, and switch the top bar when it starts.
 function updateTransitionInfo() {
-  if (nextUp?.phase !== "clip") return;
-  const t = audio.currentTime, tr = nextUp.transition, name = styleName(nextUp.loop);
-  if (t >= tr.switch_at) {
-    if (!nextUp.switched) { nextUp.switched = true; setNowPlaying(nextUp.loop); setNext(""); }
-  } else if (t >= tr.bridge.start) {
-    setNext(`Transitioning to ${name} · new section in ${Math.ceil(tr.switch_at - t)} s`);
+  if (!nextUp) return;
+  const t = playhead.time, { transition: tr, run, next } = nextUp, name = styleName(nextUp.loop);
+  if (t >= next.origin) {
+    if (!nextUp.switched) { nextUp.switched = true; setNext(""); }
+  } else if (t >= run.origin + tr.bridge.start) {
+    setNext(`Transitioning to ${name} · new section in ${Math.ceil(next.origin - t)} s`);
   } else {
-    setNext(`Transition to ${name} in ${Math.ceil(tr.bridge.start - t)} s`);
+    setNext(`Transition to ${name} in ${Math.ceil(run.origin + tr.bridge.start - t)} s`);
   }
 }
 
-// START's settings (mode=play|call): one seamless loop from /api/loops, played on repeat, with the call and
-// "you" bars marked on the timeline.
 // A loop (from /api/loops, or a saved one) plays on repeat, with its sections, transitions and call / "you"
-// regions on the timeline. Any of those may be absent (loops made before sections, plain tracks).
-function applyLoop(d) {
-  if (d.loop) {
+// regions on the timeline. Any of those may be absent (loops made before sections, plain tracks). `L`: the layer
+// it goes in (the first, unless it is a live transition's new loop).
+function applyLoop(d, L = timeline.first) {
+  L.track = d;
+  L.structure = { sections: d.section_regions ?? [], transitions: d.transition_regions ?? [] };
+  L.turns = [...(d.call_regions ?? []).map(r => ({ ...r, kind: "call" })),
+             ...(d.gap_regions ?? []).map(r => ({ ...r, kind: "you" }))].sort((a, b) => a.start - b.start);
+  if (d.loop && L === timeline.first) {
     audio.loop = true;
-    audio.addEventListener("loadedmetadata", () => timeline.setPeriod(audio.duration), { once: true });
+    audio.addEventListener("loadedmetadata", () => { L.period = playhead.period = audio.duration; }, { once: true });
   }
-  timeline.setStructure(d.section_regions, d.transition_regions);
-  timeline.setTurns([...(d.call_regions ?? []).map(r => ({ ...r, kind: "call" })),
-                     ...(d.gap_regions ?? []).map(r => ({ ...r, kind: "you" }))].sort((a, b) => a.start - b.start));
 }
 
 async function loadLoop() {
@@ -551,7 +624,6 @@ async function loadLoop() {
     applyLoop({ ...d, loop: true });
     // describeLoop(d);  // debugging details about the loop; hidden for now
     currentLoop = d;
-    setNowPlaying(d);
     if (nextForm) nextForm.hidden = false;
     return d;
   } catch (e) {
@@ -618,7 +690,8 @@ loadTrack().then(async t => {
     audio.addEventListener("canplay", resolve, { once: true });
     audio.addEventListener("error", () => reject(new Error("Could not load the backing track.")), { once: true });
   });
-  fetch(t.waveformUrl).then(r => r.json()).then(w => timeline.setWaveform(w));
+  timeline.first.track = t;
+  fetch(t.waveformUrl).then(r => r.json()).then(w => { timeline.first.waveform = w; });
   // Chords and beats only if they are on in the site menu (the key is always found: it is quick).
   const steps = [
     ["Loading your backing track", () => audioReady],
@@ -651,41 +724,37 @@ const harmonyEl = document.getElementById("harmony");
 // ask for them (and the server doesn't compute them) and the metronome is hidden; the menu's switches apply at once.
 const analysis = { ...config.analysis };
 timeline.showStructure = analysis.sections !== false;
-let chordsShown = false;  // chord regions on the timeline
 window.addEventListener("analysis-settings", ({ detail: { name, on } }) => {
   analysis[name] = on;
+  const tracked = timeline.layers.filter(L => L.track);  // the layers with a track of their own to analyse
   if (name === "chords") {
-    if (on && track) loadHarmony(track);
-    else if (!on && chordsShown) {
-      timeline.setSections([]);
-      chordsShown = false;
-      keyLine.extra = "";
-    }
+    if (on) tracked.forEach(L => loadHarmony(L.track, L));
+    else timeline.layers.forEach(L => { L.chords = []; L.key.extra = ""; });
   }
   if (name === "sections") timeline.showStructure = on;  // display only: the strip, section lines and transition tints
   if (name === "beats") {
     metronome.show(on);
-    if (on && track) loadBeats(track);
-    else if (!on) {
-      timeline.setBeats([]);
-      keyLine.meters = [];
-    }
+    if (on) tracked.forEach(L => loadBeats(L.track, L));
+    else timeline.layers.forEach(L => { L.beats = []; L.key.meters = []; });
+    metronome.refresh();
   }
   timeline.draw();
   keyLine.shown = null;
   updateKeyLine();
 });
-const keyLine = { regions: [], keys: [], whole: null, meters: [], extra: "", shown: null };
+// The key line, for the layer at the playhead (each layer keeps its own key, section keys and meters).
+const keyLine = { shown: null };
 function updateKeyLine() {
-  const t = audio.duration ? audio.currentTime % audio.duration : 0;
-  const i = Math.max(0, keyLine.regions.findIndex(r => t >= r.start && t < r.end));
-  const key = keyLine.keys[i] ?? keyLine.whole;
-  const meter = keyLine.meters.length > 1 ? keyLine.meters[i] : keyLine.meters[0];
+  const T = playhead.time, L = timeline.layerAt(T), k = layerKey(L), t = localTime(L, T);
+  let i = k.regions.findIndex(r => t >= r.start && t < r.end);
+  if (i < 0) i = k.regions.length && t >= k.regions[k.regions.length - 1].end ? k.regions.length - 1 : 0;
+  const key = k.keys[i] ?? k.whole;
+  const meter = k.meters.length > 1 ? k.meters[i] : k.meters[0];
   const html = [
     key ? `Key <strong>${key}</strong>` : "",
     meter?.beats_per_bar ? `<strong>${meter.beats_per_bar}/4</strong>` : "",
     meter?.bpm ? `<strong>${Math.round(meter.bpm)}</strong> BPM` : "",
-    keyLine.extra,
+    k.extra,
   ].filter(Boolean).join(" · ");
   if (html !== keyLine.shown) harmonyEl.innerHTML = keyLine.shown = html;
 }
@@ -696,39 +765,37 @@ function updateKeyLine() {
 function sectionRanges(t, { withTransitions = false } = {}) {
   const regions = t.section_regions?.length > 1 ? t.section_regions : [];
   const ranges = regions.map((s, i) => [s.start, withTransitions ? s.end : t.transition_regions?.[i]?.start ?? s.end]);
-  keyLine.regions = regions;
   return ranges.length ? `?sections=${ranges.map(([a, b]) => `${a.toFixed(2)}-${b.toFixed(2)}`).join(",")}` : "";
 }
 
 // Beats and bar lines (madmom), estimated per section: ticks on the timeline, and the current section's time
 // signature and tempo in the key line. Nothing if the server has no madmom.
-async function loadBeats(t) {
+async function loadBeats(t, L = timeline.first) {
   if (!t.beatsUrl) return;
   try {
     const b = await (await fetch(t.beatsUrl + sectionRanges(t, { withTransitions: true }))).json();
     if (!b?.beats || !analysis.beats) return;
-    const sorted = b.beats.slice().sort((x, y) => x.time - y.time);
-    timeline.setBeats(sorted);
-    metronome.setBeats(sorted);
+    L.beats = b.beats.slice().sort((x, y) => x.time - y.time);
+    L.key.regions = t.section_regions?.length > 1 ? t.section_regions : [];
+    L.key.meters = b.sections;
+    metronome.refresh();
     timeline.draw();
-    keyLine.meters = b.sections;
     updateKeyLine();
   } catch { /* no beats: the page goes without */ }
 }
 
-async function loadHarmony(t) {
+async function loadHarmony(t, L = timeline.first) {
   if (!t.harmonyUrl) return;
   try {
     // A track with sections: a key for each section.
     const h = await (await fetch(t.harmonyUrl + sectionRanges(t))).json();
-    keyLine.whole = h.key;
-    if (h.section_keys?.some(Boolean)) keyLine.keys = h.section_keys;
+    L.key.regions = t.section_regions?.length > 1 ? t.section_regions : [];
+    L.key.whole = h.key;
+    if (h.section_keys?.some(Boolean)) L.key.keys = h.section_keys;
     if (h.chords && analysis.chords) {
-      const chords = h.chords.filter(c => c.label !== "N");
-      timeline.setSections(chords);
+      L.chords = h.chords.filter(c => c.label !== "N");
+      L.key.extra = `${L.chords.length} chords`;
       timeline.draw();
-      keyLine.extra = `${chords.length} chords`;
-      chordsShown = true;
     }
     updateKeyLine();
   } catch {
@@ -739,20 +806,26 @@ async function loadHarmony(t) {
 // Playback position on an endless timeline. A looping track's own position wraps back to 0 at each repeat;
 // laps counts the repeats, so the timeline's time keeps going (one number: nothing builds up as it loops).
 const playhead = {
+  base: 0,          // where the playing file's 0 is on the timeline
+  period: null,     // the playing file's length if it loops (it may play on to its end once a transition is armed)
   laps: 0,
   last: 0,
-  get looping() { return audio.loop && audio.duration > 0; },
-  get time() { return this.looping ? this.laps * audio.duration + audio.currentTime : audio.currentTime; },
+  hold: null,       // while a new file loads: the position it will start at
+  limit: Infinity,  // no seeking past this (the end of the old track's last pass before a transition)
+  get position() { return this.hold ?? audio.currentTime; },
+  get time() { return this.base + (this.period ? this.laps * this.period : 0) + this.position; },
   update() {  // called every frame and on timeupdate (which also runs in background tabs)
-    if (this.looping && audio.currentTime < this.last - audio.duration / 2) this.laps++;
+    if (this.hold !== null) return;
+    if (this.period && audio.currentTime < this.last - this.period / 2) this.laps++;
     this.last = audio.currentTime;
   },
-  seek(t) {
-    if (this.looping) {
-      this.laps = Math.floor(t / audio.duration);
-      audio.currentTime = t - this.laps * audio.duration;
+  seek(t) {  // within the playing file (earlier layers have gone)
+    const local = Math.min(Math.max(t, this.base), this.limit) - this.base;
+    if (this.period) {
+      this.laps = Math.floor(local / this.period);
+      audio.currentTime = local - this.laps * this.period;
     } else {
-      audio.currentTime = Math.min(t, audio.duration || t);
+      audio.currentTime = Math.min(local, audio.duration || local);
     }
     this.last = audio.currentTime;
   },
@@ -772,15 +845,16 @@ const turnCue = {
   shown: null,
   MAX_DOTS: 16,  // more than this and they would get too small to read in a narrow box
   update() {
-    const turns = timeline.turns;
-    this.el.hidden = !turns.length;
-    if (!turns.length) return;
+    const any = timeline.layers.some(L => layerData(L, "turns").length);
+    this.el.hidden = !any;
+    if (!any) return;
     if (audio.paused) return this.render({ kind: "idle", kicker: "Call and response", text: "Press Play" });
-    const t = audio.currentTime;
-    const i = turns.findIndex(r => t >= r.start && t < r.end);
-    const turn = turns[i];
-    const beats = timeline.beats;
-    const beatsIn = (a, b) => beats.filter(x => x.time >= a - 0.02 && x.time < b - 0.02);
+    // On the timeline, so the turns run on across loop repeats and into a new section.
+    const t = playhead.time;
+    const turns = timeline.turnsBetween(t - 120, t + 120);
+    const turn = turns.find(r => t >= r.start && t < r.end);
+    const beatsIn = (a, b) => timeline.beatsBetween(a - 0.0201, b - 0.0201);
+    const hasBeats = timeline.layers.some(L => layerData(L, "beats").length);
     if (turn?.kind === "you") {
       // Progress through the turn: a dot per beat; for long turns a dot per bar; for very long ones a bar.
       const all = beatsIn(turn.start, turn.end);
@@ -792,14 +866,13 @@ const turnCue = {
       return this.render(state);
     }
     // A call (or a stretch with no call, like a transition): count in when the player's turn is next.
-    const next = turns.slice(i + 1).find(r => r.start >= t) ?? turns[0];
-    const until = next.start >= t ? next.start : next.start + audio.duration;  // the next turn may be after the loop
-    if (next.kind === "you") {
-      const ahead = beatsIn(t, until);
-      const perBar = keyLine.meters[0]?.beats_per_bar ?? 4;
+    const next = turns.find(r => r.start >= t);
+    if (next?.kind === "you") {
+      const ahead = beatsIn(t, next.start);
+      const perBar = layerKey(timeline.layerAt(t)).meters[0]?.beats_per_bar ?? 4;
       // Beats left including the one sounding now (so the last bar counts 4, 3, 2, 1 on its beats), or seconds.
-      const count = beats.length ? ahead.length + 1 : Math.ceil(until - t);
-      const inLastBar = beats.length ? count <= perBar : until - t <= 2;
+      const count = hasBeats ? ahead.length + 1 : Math.ceil(next.start - t);
+      const inLastBar = hasBeats ? count <= perBar : next.start - t <= 2;
       if (inLastBar && count > 0) return this.render({ kind: "soon", kicker: "Your turn in", text: String(count) });
     }
     return this.render({ kind: "call", kicker: "The band plays the call", text: "Listen" });
@@ -834,21 +907,18 @@ const turnCue = {
 const metronome = {
   button: document.getElementById("metronome"),
   on: false,
-  beats: [],
   until: 0,          // timeline time up to which clicks are scheduled
   pending: new Set(),
   LOOKAHEAD: 0.12,   // seconds of clicks scheduled ahead
   show(visible) {  // hidden while beat tracking is off
     this.button.hidden = !visible;
-    if (!visible) {
-      if (this.on) this.toggle();
-      this.setBeats([]);
-    }
+    if (!visible && this.on) this.toggle();
+    this.refresh();
   },
-  setBeats(beats) {
-    this.beats = beats;
-    this.button.disabled = !beats.length;
-    this.button.title = beats.length ? "Metronome on/off" : "Metronome (needs the beats of the track)";
+  refresh() {  // enabled once some beats have loaded
+    const has = timeline.layers.some(L => layerData(L, "beats").length);
+    this.button.disabled = !has;
+    this.button.title = has ? "Metronome on/off" : "Metronome (needs the beats of the track)";
   },
   toggle() {
     this.on = !this.on;
@@ -861,18 +931,12 @@ const metronome = {
     this.until = playhead.time;
   },
   tick() {
-    if (!this.on || !audioContext || audio.paused || !this.beats.length) return;
+    if (!this.on || !audioContext || audio.paused || playhead.hold !== null) return;
     const now = playhead.time, end = now + this.LOOKAHEAD;
-    if (this.until < now - 0.05 || this.until > end) this.until = now;  // jumped (seek, loop repeat)
-    const period = playhead.looping ? audio.duration : Infinity;
-    const firstRepeat = Number.isFinite(period) ? Math.floor(this.until / period) : 0;
-    const lastRepeat = Number.isFinite(period) ? Math.floor(end / period) : 0;
-    for (let k = firstRepeat; k <= lastRepeat; k++) {
-      const offset = Number.isFinite(period) ? k * period : 0;
-      for (const { time, beat } of this.beats) {
-        const t = offset + time;
-        if (t > this.until && t <= end) this.click((t - now) / audio.playbackRate, beat === 1);
-      }
+    if (this.until < now - 0.05 || this.until > end) this.until = now;  // jumped (seek)
+    // The timeline's beats: across loop repeats and into the next section.
+    for (const { time, beat } of timeline.beatsBetween(this.until, end)) {
+      this.click((time - now) / audio.playbackRate, beat === 1);
     }
     this.until = end;
   },
@@ -1169,7 +1233,9 @@ finishButton.addEventListener("click", async () => {
   timeline.setTime(playhead.time);
   updateKeyLine();
   turnCue.update();
-  // For a loop, the position within the loop (back to 0:00 at each repeat, like the ruler) and the loop's length.
-  clock.textContent = `${formatTime(audio.currentTime)} / ${formatTime(audio.duration || 0)}`;
+  // The position in the layer at the playhead (back to 0:00 at each repeat of a loop, like the ruler) and its length.
+  const L = timeline.layerAt(playhead.time);
+  const length = L.period ?? (Number.isFinite(L.until) ? L.until - L.origin : audio.duration || 0);
+  clock.textContent = `${formatTime(localTime(L, playhead.time))} / ${formatTime(length)}`;
   requestAnimationFrame(frame);
 })();

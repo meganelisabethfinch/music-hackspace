@@ -74,7 +74,8 @@
   gap: 16px;
 }
 /* Key and chord-analysis status, above the timeline (always one line tall, so nothing below moves) */
-.harmony { margin: 0 0 -8px; min-height: 18px; font-size: 13px; color: var(--color-muted); }
+.player-label { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; margin: 0 0 -8px; min-height: 18px; }
+.harmony { margin: 0; font-size: 13px; color: var(--color-muted); }
 .harmony strong { color: var(--color-ink); font-weight: 600; }
 .timeline {
   position: relative;
@@ -176,16 +177,7 @@
 .loop-info code { font-family: var(--font-mono); }
 
 /* Now playing: artist, genre, key, BPM of the current loop, and what comes next */
-.now-playing { display: flex; flex-direction: column; align-items: center; gap: 8px; }
-.now-playing[hidden] { display: none; }
-.now-stats { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin: 0; }
-.now-stats div {
-  min-width: 96px; padding: 8px 14px; text-align: center;
-  background: var(--color-panel); border: 1px solid var(--color-line); border-radius: var(--radius-control);
-}
-.now-stats dt { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--color-muted); }
-.now-stats dd { margin: 2px 0 0; font-size: 16px; font-weight: 600; color: var(--color-ink); }
-.now-next { margin: 0; font-size: 13px; color: var(--color-accent); text-align: center; }
+.now-next { margin: 0; font-size: 13px; color: var(--color-accent); text-align: right; }
 .now-next[hidden] { display: none; }
 
 /* Next section (live transition) form */

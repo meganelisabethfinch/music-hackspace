@@ -80,6 +80,9 @@ class CallPattern:
     bars: int = 2
     instrument: str = "guitar"
     variations: int = 2
+    # Local backend: separate the call's lead from the inpaint with demucs, so only the lead is added over the
+    # untouched backing. Off (faster): the calls keep everything the model redrew in the call bars.
+    separate: bool = True
 
     def __post_init__(self):
         if self.bars not in TRADING_BARS:

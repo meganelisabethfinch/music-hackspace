@@ -100,7 +100,8 @@ def spec_from_params(data: dict) -> LoopSpec:
             raise LoopError(f"call mode needs one of these instruments: {', '.join(INSTRUMENTS)}; got {instrument!r}")
         bars = _number(data, "bars", 2, int)
         variations = _number(data, "variations", None, int) or default_variations(bars if bars in (1, 2, 4) else 2)
-        call = CallPattern(bars, instrument, variations)
+        separate = str(data.get("separation", True)).lower() not in ("false", "off", "0", "no")
+        call = CallPattern(bars, instrument, variations, separate)
 
     seed = _number(data, "seed", None, int)
     loop_bars = call.cycle_bars if call else PLAY_BARS
@@ -179,8 +180,9 @@ def generate_calls_on_backing(spec: LoopSpec, backend: Backend, backing: np.ndar
     calls = spec.call.calls(spec.grid)
     spans = [(_samples(r.start, sr), min(n, _samples(r.end, sr))) for r in calls]
     current = backing.copy()
-    # Keep only the lead, over the untouched backing. Without demucs (optional): keep all the inpaint changed.
-    lead = call_response.demucs_lead(INSTRUMENTS[spec.call.instrument][0])
+    # Keep only the lead, over the untouched backing. Without demucs (optional, or turned off in the site menu to
+    # save time): keep all the inpaint changed.
+    lead = call_response.demucs_lead(INSTRUMENTS[spec.call.instrument][0]) if spec.call.separate else None
     best = [(False, -1.0)] * len(calls)
     todo, attempt = list(range(len(calls))), 0
     while todo and attempt < CALL_ATTEMPTS:
@@ -429,7 +431,7 @@ def _render(spec: LoopSpec, backend: Backend, out_dir: Path, timings: dict) -> L
         calls = [c for c in calls if not any(c.start < t.end and t.start < c.end for t in transitions)]
 
     warnings = []
-    if spec.call and backend.max_regions is None and not call_response.demucs_available():
+    if spec.call and spec.call.separate and backend.max_regions is None and not call_response.demucs_available():
         warnings.append("demucs is not installed, so the calls keep everything the model redrew in the call bars "
                         "(the band too), not just the lead.")
     for i, p in enumerate(parts):

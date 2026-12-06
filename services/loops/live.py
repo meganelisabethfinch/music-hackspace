@@ -9,6 +9,9 @@ The approach: A and B are both finished loops; we generate a transition that smo
    leaks into the context and the model starts the transition with a pause.
 3. The clip the page plays: [A exactly as heard][transition][one pass of B exactly as its mix.wav]. The page can
    switch to it at the same position, and loop B after it.
+   If A has sections, its last transition (back to A's first section) is replaced: A's audio stops where that
+   transition starts and the new transition takes its place, so A1 -> [a1->a2] -> A2 -> [a2->b] -> B. A single
+   loop has no transition of its own, so the transition comes after the whole of A.
    The model alone doesn't morph A into B (it picks one side and jumps to the other at a join), so at the same tempo
    the transition is the model's gap laid over a beat-matched DJ mix of A and B (dj_mix.py): both joins are exact
    loop continuations and the mix fills in wherever the model goes quiet. If the tempo changes, the beats don't line
@@ -32,7 +35,7 @@ from .types import Loop, LoopError, Region
 _LOOP_ID = re.compile(r"^[0-9a-f]{12}$")
 # /api/loops fields that set the next style; any of them given means the old prompt no longer fits.
 _STYLE_FIELDS = ("artists", "genres", "key", "tempo", "instrument")
-_PARAM_FIELDS = _STYLE_FIELDS + ("prompt", "mode", "bars", "variations", "seed")
+_PARAM_FIELDS = _STYLE_FIELDS + ("prompt", "mode", "bars", "variations", "seed", "separation")
 MAX_TRANSITION_BARS = 4
 TRANSITION_ATTEMPTS = 3
 MAX_SILENCE_SECONDS = 0.5  # a transition quieter than SILENCE_LEVEL for this long has a pause in it
@@ -53,14 +56,15 @@ def spec_to_params(spec) -> dict:
         "prompt": spec.style.prompt, "seed": spec.seed,
     }
     if spec.call:
-        params.update(bars=spec.call.bars, variations=spec.call.variations)
+        params.update(bars=spec.call.bars, variations=spec.call.variations, separation=spec.call.separate)
     return params
 
 
 def save_meta(loop: Loop, folder: Path) -> None:
     (Path(folder) / "loop.json").write_text(json.dumps({
         "params": spec_to_params(loop.spec), "backend": loop.backend, "sample_rate": loop.sample_rate,
-        "calls": [r.to_json() for r in loop.calls]}))
+        "calls": [r.to_json() for r in loop.calls],
+        "transitions": [r.to_json() for r in loop.transitions]}))  # a live transition replaces the last one
 
 
 def _folder(loop_id, out_dir: Path) -> Path:
@@ -143,8 +147,9 @@ class LiveTransition:
     new_loop: Loop
     clip_path: str
     old_seconds: float
-    region: Region  # the transition, in the clip: right after the old track
+    region: Region  # the transition, in the clip: where the old track's last transition was, or after the old track
     prompt: str
+    replaced: Optional[Region] = None  # the old track's last transition, which the new one replaces (None: appended)
     warnings: List[str] = field(default_factory=list)
     timings: dict = field(default_factory=dict)
 
@@ -154,7 +159,8 @@ class LiveTransition:
             "id": self.new_loop.id, "from": self.from_id, "clip_url": url_for_path(self.clip_path),
             "old_seconds": round(self.old_seconds, 4), "new_seconds": round(new, 4),
             "seconds": round(self.region.end + new, 4), "switch_at": round(self.region.end, 4),
-            "bridge": self.region.to_json(), "prompt": self.prompt, "warnings": self.warnings,
+            "bridge": self.region.to_json(), "replaced": self.replaced.to_json() if self.replaced else None,
+            "prompt": self.prompt, "warnings": self.warnings,
             "timings": {k: round(v, 2) for k, v in self.timings.items()},
         }
 
@@ -197,17 +203,25 @@ def live_transition(data: dict, out_dir: Optional[Path] = None) -> LiveTransitio
     new_backing, new_mix = gen._match_channels(new_backing, channels), gen._match_channels(new_mix, channels)
     n1 = old_mix.shape[1]
     old_seconds, bar = n1 / sr, old_spec.grid.bar_seconds
-    total_bars = round(old_seconds / bar)
+    # Where A's audio stops: at the start of its last transition (which leads back to A's start, not to B), or at
+    # its end if it has none.
+    replaced = None
+    if meta.get("transitions"):
+        last = meta["transitions"][-1]
+        replaced = Region(last["start"], last["end"], tuple(last["bars"]))
+    cut = gen._samples(replaced.start, sr) if replaced else n1
+    first_bar = (replaced.bars[0] if replaced else round(old_seconds / bar) + 1)
     gap = gen._samples(bars * bar, sr)  # at the old tempo
-    region = Region(old_seconds, old_seconds + gap / sr, (total_bars + 1, total_bars + bars))
+    region = Region(cut / sr, (cut + gap) / sr, (first_bar, first_bar + bars - 1))
 
-    # 2. Inpaint the gap in [end of A][gap][start of B], with a prompt describing B.
+    # 2. Inpaint the gap in [A up to the cut][gap][start of B], with a prompt describing B.
     t = time.perf_counter()
     context = gen._samples(gen.CONTEXT_BARS * bar, sr)
-    before = old_backing[:, np.arange(n1 - context, n1) % n1]  # wraps round if the old track is short
+    before = old_backing[:, np.arange(cut - context, cut) % n1]  # wraps round if the old track is short
     after = new_backing[:, np.arange(context) % new_backing.shape[1]]
-    # The gap is regenerated whatever it holds; A's last bars, as silence there makes the model start with a pause.
-    filler = old_backing[:, np.arange(n1 - gap, n1) % n1]
+    # The gap is regenerated whatever it holds; A's bars before the cut, as silence there makes the model start
+    # with a pause.
+    filler = old_backing[:, np.arange(cut - gap, cut) % n1]
     window = np.concatenate([before, filler, after], axis=1)
     prompt = transition_prompt(new_spec)
     # The model sometimes writes a break (a drop: the music stops for a few seconds) into the transition.
@@ -234,24 +248,25 @@ def live_transition(data: dict, out_dir: Optional[Path] = None) -> LiveTransitio
     g_new = mix_scale(new_backing, new_mix, new_loop.calls, sr)
     folder_new = Path(new_loop.mix_path).parent
     if abs(new_spec.grid.bpm - old_spec.grid.bpm) <= 0.01:
-        middle = dj_mix.transition_middle(old_mix, new_mix, out, context, gap, old_spec.grid.bpm, g_old, g_new, sr)
-        clip = np.concatenate([old_mix, middle, new_mix], axis=1)
+        heard = old_mix[:, :cut]  # A as heard, up to where the transition starts
+        middle = dj_mix.transition_middle(heard, new_mix, out, context, gap, old_spec.grid.bpm, g_old, g_new, sr)
+        clip = np.concatenate([heard, middle, new_mix], axis=1)
     else:  # the beats of A and B don't line up: crossfade the model's own render in and out
         middle = out[:, context:context + gap] * np.linspace(g_old, g_new, gap, dtype=np.float32)
-        hard = np.concatenate([old_mix, middle, new_mix], axis=1)
+        hard = np.concatenate([old_mix[:, :cut], middle, new_mix], axis=1)
         clip = hard.copy()
         f = min(gen._samples(gen.FADE_SECONDS, sr), gap, context)
         ramp = np.linspace(0.0, 1.0, f, dtype=np.float32)
-        # Into the transition: the old mix's last f samples -> the model's render of them.
-        clip[:, n1 - f:n1] = old_mix[:, n1 - f:] * (1 - ramp) + out[:, context - f:context] * g_old * ramp
+        # Into the transition: the old mix's last f samples before the cut -> the model's render of them.
+        clip[:, cut - f:cut] = old_mix[:, cut - f:cut] * (1 - ramp) + out[:, context - f:context] * g_old * ramp
         # Out of it: the model's render of the new loop's first f samples -> the new mix.
-        b = n1 + gap
+        b = cut + gap
         clip[:, b:b + f] = out[:, context + gap:context + gap + f] * g_new * (1 - ramp) + new_mix[:, :f] * ramp
         gen._save(folder_new / "transition_nofade.wav", np.clip(hard, -1.0, 1.0), sr)
     clip_path = gen._save(folder_new / "transition.wav", np.clip(clip, -1.0, 1.0), sr)
 
     result = LiveTransition(prev_id, new_loop, clip_path, old_seconds, region, prompt,
-                            warnings + new_loop.warnings, timings)
+                            warnings=warnings + new_loop.warnings, timings=timings, replaced=replaced)
     (Path(clip_path).parent / "transition.json").write_text(json.dumps(result.to_json()))
     return result
 

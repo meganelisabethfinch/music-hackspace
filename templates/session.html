@@ -6,16 +6,6 @@
 {% endblock %}
 {% block content %}
 <div class="session">
-  {# What the band is playing now (and what comes next), filled in by session.js once a loop has loaded. #}
-  <section class="now-playing" id="now-playing" aria-label="Now playing" hidden>
-    <dl class="now-stats">
-      <div><dt>Artist</dt><dd id="now-artist">–</dd></div>
-      <div><dt>Genre</dt><dd id="now-genre">–</dd></div>
-      <div><dt>Key</dt><dd id="now-key">–</dd></div>
-      <div><dt>BPM</dt><dd id="now-bpm">–</dd></div>
-    </dl>
-    <p class="now-next" id="now-next" hidden></p>
-  </section>
   {# Top row: the microphone's waveform (with its icon) and, in call-and-response sessions, whose turn it is #}
   <div class="live-row">
     <span class="mic-icon" id="mic-icon" title="Your microphone" aria-hidden="true">{% include "icons/microphone.svg" %}</span>
@@ -32,7 +22,12 @@
   </div>
 
   <main class="player">
-    <p class="harmony" id="harmony" aria-live="polite"></p>
+    {# Above the timeline: the key, meter, tempo and chords at the playhead; on the right, while a live "Next
+       section" is on its way, the countdown to it. #}
+    <div class="player-label">
+      <p class="harmony" id="harmony" aria-live="polite"></p>
+      <p class="now-next" id="now-next" hidden></p>
+    </div>
     <p class="loop-info" id="loop-info" hidden></p>
     <div class="timeline">
       <canvas id="timeline" aria-label="Playback timeline: click or drag to seek"></canvas>

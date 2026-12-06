@@ -13,14 +13,16 @@
       {% include "icons/bars.svg" %}
     </button>
     <div class="mh-menu-panel" id="mh-menu-panel" role="menu" hidden>
-      <p class="mh-menu-heading">Backing track info</p>
-      {% for name, option in analysis.items() %}
+      {% for group, options in analysis.items() | groupby("1.group") %}
+      <p class="mh-menu-heading">{{ group }}</p>
+      {% for name, option in options %}
       <label class="mh-toggle{% if not option.available %} mh-unavailable{% endif %}">
         <span class="mh-toggle-text">{{ option.label }}
-          {% if not option.available %}<small>needs madmom (not installed)</small>{% endif %}</span>
+          {% if not option.available %}<small>needs {{ option.needs }} (not installed)</small>{% endif %}</span>
         <input type="checkbox" role="switch" data-analysis="{{ name }}"
                {% if option.on %}checked{% endif %} {% if not option.available %}disabled{% endif %}>
       </label>
+      {% endfor %}
       {% endfor %}
     </div>
   </div>
