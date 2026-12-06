@@ -212,7 +212,7 @@ class Timeline {
         ctx.beginPath(); ctx.rect(x0, y, x1 - x0, lane); ctx.clip();
         ctx.fillStyle = you ? css("--color-accent-ink") : colors.muted;
         ctx.font = `${you ? 700 : 600} 12px ${css("--font-sans")}`;
-        ctx.fillText(you ? "YOUR TURN" : "Listen", Math.max(x0, 0) + 8, y + 17);
+        ctx.fillText(you ? "Your turn" : "Listen", Math.max(x0, 0) + 8, y + 17);
         ctx.restore();
       }
     }
@@ -837,7 +837,7 @@ audio.addEventListener("timeupdate", () => { playhead.update(); updateTransition
 // ---------------------------------------------------------------------------------------------------------
 // Turn cue (call and response): while the track plays, the mic panel says whose turn it is. "Listen" during a
 // call, "Transition" during a transition (no call there); in the call's last bar a count-in to the player's turn, on the beats (or by seconds without beat
-// tracking); then "Your turn", the panel glowing, with a dot per beat of the turn that ticks off as it passes.
+// tracking); then "Your turn", the panel lit, with a dot per beat of the turn that ticks off as it passes.
 // ---------------------------------------------------------------------------------------------------------
 const turnCue = {
   el: document.getElementById("turn-cue"),

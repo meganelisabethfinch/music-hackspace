@@ -1,5 +1,5 @@
 /*
- * Start page only (the complete page keeps index.css's theme). World: Running Order, the setlist read from your seat.
+ * Start page only: its own --ro-* tokens and components. The other pages share the same world through index.css and static/style.css (DESIGN.md). World: Running Order, the setlist read from your seat.
  * Near-black stage ground, warm white ink, one signal orange for choices and the count-in. Oversized values, small
  * labels, one-pixel rules, no cards. Corners: 2px at most.
  * Contrast on --ro-bg (measured in the browser): ink 17.1, muted 5.8 (5.5 on an open row), faint 3.5 (large text
