@@ -166,7 +166,9 @@ class LoopCheck:
     key_fit: Optional[float] = None  # backing: share of pitch energy on the key's scale notes
     backing_attempts: Optional[int] = None
     call_key_fits: Optional[List[float]] = None  # one per call variation, after retries
-    calls_in_key: Optional[bool] = None
+    calls_in_key: Optional[bool] = None  # None for drums (no key)
+    calls_on_tempo: Optional[bool] = None  # every call's solo take is on the target tempo
+    calls_clean: Optional[bool] = None  # every call comes in on a note and ends without chopping one off
     call_attempts: Optional[int] = None  # passes (local) or rounds of phrases (API) used for the calls
     tail_ok: Optional[bool] = None  # backing's last bar isn't fading out (the model likes to write an ending)
 

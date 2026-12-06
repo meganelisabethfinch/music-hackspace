@@ -23,6 +23,11 @@ INSTRUMENTS = {
     "flute": ("flute", "flute"),
 }
 
+# Which part of the sound the player's instrument plays in: the backing keeps it free (call mode).
+REGISTERS = {"guitar": "mid and upper", "piano": "mid and upper", "bass": "low", "sax": "mid and upper",
+             "trumpet": "upper", "voice": "mid", "violin": "upper", "flute": "upper"}
+
+
 # The start page's buildPrompt asks for sections that change every N bars. A loop must be one steady groove.
 _SECTIONS = re.compile(r"moving through distinct sections, changing every \d+ bars")
 
@@ -50,12 +55,29 @@ def tags_for(artists: Iterable[str], instrument: str = "") -> list:
     return kept[:MAX_TAGS]
 
 
-def backing_prompt(grid: Grid, instrument: str, artists=(), genres=(), prompt: Optional[str] = None) -> Style:
+def backing_prompt(grid: Grid, instrument: str, artists=(), genres=(), prompt: Optional[str] = None,
+                   for_calls: bool = False) -> Style:
     """The start page already builds a good prompt (band without the player's instrument, artist tags, key, tempo):
-    use it when given, made loop-safe. Otherwise build an equivalent one here from artists and genres."""
+    use it when given, made loop-safe. Otherwise build an equivalent one here from artists and genres.
+    `for_calls` (call mode: the player's instrument is added over the backing) changes two things:
+    - the tempo is asked for firmly, because the calls are cut on the tempo grid. A plain "100 BPM" came out at 106.7 BPM
+      on every seed for a folk pop prompt; with the sentence below it came out at 100.0;
+    - the arrangement is kept sparse and the player's register free, so the added instrument has room."""
+    tempo = f"exactly {grid.bpm:g} BPM, 4/4, metronome-steady tempo" if for_calls else f"{grid.bpm:g} BPM"
+    name = INSTRUMENTS.get(instrument, (instrument,))[0]
+    room = ""
+    if for_calls:
+        if instrument == "drums":
+            room = f"sparse arrangement that leaves space for a lead {name}, no drums or percussion"
+        else:
+            room = (f"sparse arrangement that leaves space for a lead {name}, rhythm section and low end only, "
+                    f"keeping the {REGISTERS.get(instrument, 'mid and upper')} range free")
+
     artists, genres = tuple(artists), tuple(genres)
     if prompt:
         text = _SECTIONS.sub("one steady groove throughout", prompt)
+        if for_calls:
+            text += f", {room}, {tempo}"
     else:
         desc = f"a {' and '.join(g.lower() for g in genres)} backing track" if genres else "a backing track"
         parts = ["TrackType: Music"]
@@ -65,19 +87,23 @@ def backing_prompt(grid: Grid, instrument: str, artists=(), genres=(), prompt: O
         tags = tags_for(artists, instrument)
         if tags:
             parts.append(", ".join(tags))
-        name = INSTRUMENTS.get(instrument, (instrument,))[0]
         if name:
             parts.append(f"no {name}")
-        parts += ["one steady groove throughout", "no lead melody", f"{grid.bpm:g} BPM", str(grid.key)]
+        parts += ["one steady groove throughout", "no lead melody"] + ([room] if room else []) + [tempo, str(grid.key)]
         text = ", ".join(parts)
     return Style(text, artists, genres)
 
 
-def call_prompt(call: CallPattern, grid: Grid) -> str:
-    """Verified on guitar: this wording plus masking on a silent source leaves silent gaps."""
+def call_prompt(call: CallPattern, grid: Grid, genres: Iterable[str] = ()) -> str:
+    """The solo take the calls are cut from: the player's instrument alone, for the whole loop, as a Stable Audio 3 stem
+    (the model's `TrackType: Instrument` tag). Positive wording only: asking for "no drums, no bass" made it draw a
+    guitar instead of the piano that was asked for."""
     name = INSTRUMENTS.get(call.instrument, (call.instrument,))[0]
+    style = f"{' and '.join(g.lower() for g in genres)} style" if genres else "pop style"
     if call.instrument == "drums":
-        body = f"solo {name}, short drum fill phrase, no other instruments"
+        body = f"a tight solo {name} track in a {style}, playing a steady groove with short rhythmic fills"
     else:
-        body = f"solo {name}, short melodic lick phrase, no drums, no bass, no backing"
-    return f"{body}, instrumental, {grid.bpm:g} BPM, {grid.key}"
+        body = (f"a warm expressive solo {name} track in a {style}, playing a catchy melodic lead line with clear single "
+                f"notes and light chords, steady rhythm")
+    key = "" if call.instrument == "drums" else f", {grid.key}"  # drums have no key
+    return f"TrackType: Instrument, {body}, live-recorded in a studio, {grid.bpm:g} BPM{key}"

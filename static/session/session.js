@@ -761,7 +761,7 @@ audio.addEventListener("timeupdate", () => playhead.update());
 
 // ---------------------------------------------------------------------------------------------------------
 // Turn cue (call and response): while the track plays, the mic panel says whose turn it is. "Listen" during a
-// call; in the call's last bar a count-in to the player's turn, on the beats (or by seconds without beat
+// call, "Transition" during a transition (no call there); in the call's last bar a count-in to the player's turn, on the beats (or by seconds without beat
 // tracking); then "Your turn", the panel glowing, with a dot per beat of the turn that ticks off as it passes.
 // ---------------------------------------------------------------------------------------------------------
 const turnCue = {
@@ -801,6 +801,9 @@ const turnCue = {
       const count = beats.length ? ahead.length + 1 : Math.ceil(until - t);
       const inLastBar = beats.length ? count <= perBar : until - t <= 2;
       if (inLastBar && count > 0) return this.render({ kind: "soon", kicker: "Your turn in", text: String(count) });
+    }
+    if (timeline.structure?.transitions?.some(r => t >= r.start && t < r.end)) {
+      return this.render({ kind: "transition", kicker: "The band moves on", text: "Transition" });
     }
     return this.render({ kind: "call", kicker: "The band plays the call", text: "Listen" });
   },

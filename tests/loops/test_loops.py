@@ -2,13 +2,12 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from services.loops import generate
-from scripts import call_response
+from services.loops import generate, notes
 from services.loops.generate import call_envelope, generate_loop, spec_from_params
 from services.loops.prompts import backing_prompt, call_prompt
 from services.loops.types import CallPattern, Grid, Key, LoopError, default_variations
 
-from .conftest import SR, FakeBackend
+from .conftest import SR, FakeBackend, off_key
 
 BASE = {"instrument": "guitar", "artists": "Ed Sheeran", "genres": "Pop", "key": "E major", "tempo": 100}
 
@@ -92,42 +91,47 @@ def test_built_prompt_drops_player_instrument_tags():
 
 def test_call_prompts():
     grid = Grid(100, Key.parse("E major"))
-    assert call_prompt(CallPattern(2, "guitar"), grid).startswith("solo electric guitar, short melodic lick phrase")
-    assert "short drum fill phrase" in call_prompt(CallPattern(2, "drums"), grid)
+    p = call_prompt(CallPattern(2, "guitar"), grid, ["Pop"])
+    assert p.startswith("TrackType: Instrument, a warm expressive solo electric guitar track in a pop style")
+    assert p.endswith("100 BPM, E major")
+    assert "folk and pop style" in call_prompt(CallPattern(2, "piano"), grid, ["Folk", "Pop"])
+    drums = call_prompt(CallPattern(2, "drums"), grid)
+    assert "solo drum kit track" in drums and "rhythmic fills" in drums and "major" not in drums  # drums have no key
+    for name in generate.INSTRUMENTS:  # every instrument gets its own words, positively phrased
+        text = call_prompt(CallPattern(2, name), grid)
+        assert text.startswith("TrackType: Instrument") and generate.INSTRUMENTS[name][0] in text and " no " not in text
 
 
 # ---------- Generation with a fake backend ----------
 
-def test_local_call_loop_gates_gaps_to_zero(out_dir):
+def test_call_loop_is_one_solo_take_cut_into_the_call_bars(out_dir):
     spec = spec_from_params(call_params(2))
     fake = FakeBackend()
     loop = generate_loop(spec, choose=lambda pref, w: fake)
 
-    kinds = [c[0] for c in fake.calls]
-    assert kinds == ["text_to_audio", "inpaint"]  # one backing pass, one inpaint pass for every call
-    assert len(fake.calls[1][1]) == spec.call.variations
+    kinds = [(c[0], c[1]) for c in fake.calls]
+    assert [k for k, _ in kinds] == ["text_to_audio", "text_to_audio"]  # the backing, then ONE solo take: no inpaint
+    assert kinds[1][1] == pytest.approx(spec.seconds + spec.grid.seconds(generate.TAIL_BARS))  # as long as the loop
 
     call, sr = sf.read(loop.call_path, always_2d=True)
     assert sr == SR
     n = round(spec.seconds * SR)
-    for g in loop.gaps:
-        assert np.all(call[round(g.start * SR):round(g.end * SR)] == 0)
+    reach = round((notes.REACH + notes.LOOKBACK) * SR)  # a call may start this early, to keep the attack of its note
+    for g in loop.gaps:  # silent in the player's bars, apart from the start of the next call
+        assert np.all(call[round(g.start * SR):round(g.end * SR) - reach] == 0)
     for c in loop.calls:
-        mid = call[round(c.start * SR) + 400:round(c.end * SR) - 400]
-        assert np.abs(mid).max() > 0.1
+        assert np.abs(call[round(c.start * SR) + 400:round(c.end * SR) - 400]).max() > 0.1
     for path in (loop.backing_path, loop.call_path, loop.mix_path):
         assert sf.info(path).frames == n  # every file is exactly the loop length
     assert np.abs(sf.read(loop.mix_path)[0]).max() == pytest.approx(0.95, abs=1e-3)
-    # The player's bars are the backing exactly, even though the model re-played them (the fake adds noise there).
+    # The backing is exact in every bar: mix = backing + call, only peak-normalised.
     backing, _ = sf.read(loop.backing_path, always_2d=True)
     heard, _ = sf.read(loop.mix_path, always_2d=True)
-    for g in loop.gaps:  # the mix is only peak-normalised, so each gap is the backing times one constant
-        h, b = heard[round(g.start * SR):round(g.end * SR)], backing[round(g.start * SR):round(g.end * SR)]
-        assert np.allclose(h, b * (h * b).sum() / (b * b).sum(), atol=2e-4)
-    assert fake.calls[1][0] == "inpaint" and loop.prompts["call"].endswith("E major")
-    assert loop.prompts["call"].startswith("a unique solo electric guitar lead playing a short melodic lick over the top")
-    assert loop.prompts["backing"] not in loop.prompts["call"]  # the backing is in the inpaint source, not the prompt
-    assert loop.prompts["call"] == call_response.lead_prompt("electric guitar", 100, "E major")
+    k = np.abs(heard).max() / np.abs(backing + call).max()
+    assert np.allclose(heard, (backing + call) * k, atol=2e-4)
+    assert loop.prompts["call"].startswith("TrackType: Instrument, a warm expressive solo electric guitar track")
+    assert loop.prompts["call"].endswith("E major") and loop.prompts["backing"] not in loop.prompts["call"]
+    assert loop.check.calls_clean is True and loop.check.calls_in_key is True and loop.check.call_attempts == 1
     assert set(loop.timings) >= {"load", "backing", "call", "checks", "save"}
 
 
@@ -148,16 +152,13 @@ def test_envelope_is_exactly_zero_outside_calls():
     assert env[round(c.start * SR)] == 0 and env[round((c.start + c.end) / 2 * SR)] == 1
 
 
-def test_api_path_places_one_phrase_per_variation(out_dir):
+def test_api_makes_the_calls_the_same_way(out_dir):
     spec = spec_from_params(call_params(1))
     api = FakeBackend(name="api", max_regions=1)
     loop = generate_loop(spec, choose=lambda pref, w: api)
 
-    phrases = [c for c in api.calls[1:]]
-    assert [c[0] for c in phrases] == ["text_to_audio"] * 4  # no inpaint on the API
-    assert [c[1] for c in phrases] == [pytest.approx(2.4)] * 4
-    assert len({c[2] for c in phrases}) == 4  # different seeds -> different calls
-    assert loop.backend == "api" and loop.check.calls_in_key is True
+    assert [c[0] for c in api.calls] == ["text_to_audio"] * 2  # the backing and one solo take: no inpaint, no per-call requests
+    assert loop.backend == "api" and loop.check.calls_in_key is True and len(loop.calls) == 4
     call, _ = sf.read(loop.call_path, always_2d=True)
     for c in loop.calls:
         assert np.abs(call[round(c.start * SR) + 400:round(c.end * SR) - 400]).max() > 0.1
@@ -166,10 +167,10 @@ def test_api_path_places_one_phrase_per_variation(out_dir):
 def test_local_failure_redoes_whole_loop_on_api(out_dir, monkeypatch):
     monkeypatch.setenv("STABILITY_API_KEY", "test")
     spec = spec_from_params(call_params(2))
-    local, api = FakeBackend(fail_on="inpaint"), FakeBackend(name="api", max_regions=1)
+    local, api = FakeBackend(fail_on="solo"), FakeBackend(name="api", max_regions=1)
     loop = generate_loop(spec, "auto", choose=lambda pref, w: local, api_fallback=lambda: api)
     assert loop.backend == "api"
-    assert api.calls[0][0] == "text_to_audio" and len(api.calls) == 1 + spec.call.variations  # backing redone too
+    assert len(api.calls) == 2 and api.calls[0][0] == "text_to_audio"  # the backing is redone too, then the solo take
     assert any("redid the whole loop" in w for w in loop.warnings)
 
 
@@ -177,7 +178,7 @@ def test_explicit_local_does_not_fall_back(out_dir, monkeypatch):
     monkeypatch.setenv("STABILITY_API_KEY", "test")
     spec = spec_from_params(call_params(2))
     with pytest.raises(RuntimeError):
-        generate_loop(spec, "local", choose=lambda pref, w: FakeBackend(fail_on="inpaint"),
+        generate_loop(spec, "local", choose=lambda pref, w: FakeBackend(fail_on="solo"),
                       api_fallback=lambda: pytest.fail("must not use the API"))
 
 
@@ -290,26 +291,74 @@ def test_check_key_in_and_off_key(text):
     assert 0.45 < noise < 0.7 and noise < checks.MIN_KEY_FIT  # no key at all scores about 7/12
 
 
-def test_off_key_call_is_regenerated_alone(out_dir):
+def solos(fake):
+    return [c for c in fake.calls if c[0] == "text_to_audio"][1:]  # after the backing
+
+
+def test_off_key_calls_come_from_a_new_solo_take(out_dir):
     spec = spec_from_params(call_params(2))
-    fake = FakeBackend(off_key_takes=1)  # the first phrase of the first pass comes out off key
+    fake = FakeBackend(off_key_takes=1)  # the first solo take is off key everywhere
     loop = generate_loop(spec, choose=lambda pref, w: fake)
-    passes = [c for c in fake.calls if c[0] == "inpaint"]
-    assert len(passes) == 2
-    assert len(passes[0][1]) == 2 and passes[1][1] == [passes[0][1][0]]  # only the off-key phrase again
-    assert passes[0][2] != passes[1][2]  # with a new seed
+    takes = solos(fake)
+    assert len(takes) == 2 and takes[0][2] != takes[1][2]  # a second take, with a new seed
     assert loop.check.call_attempts == 2 and loop.check.calls_in_key is True
     assert all(f >= checks.MIN_KEY_FIT for f in loop.check.call_key_fits)
     assert not any("off key" in w for w in loop.warnings)
+
+
+def test_only_the_calls_that_failed_are_taken_from_the_new_take(out_dir):
+    class OneBadCall(FakeBackend):
+        """The first solo take is in key except its second call, which is off key."""
+
+        def text_to_audio(self, prompt, seconds, seed, cfg=1.0):
+            audio = super().text_to_audio(prompt, seconds, seed, cfg)
+            if prompt.startswith("TrackType: Instrument") and len(solos(self)) == 1:
+                a, b = round(9.6 * SR), round(14.4 * SR)  # bars 5-6 at 100 BPM
+                audio[:, a:b] = off_key(self._key(prompt), (b - a) / SR) * 3
+            return audio
+
+    spec = spec_from_params(call_params(2))
+    fake = OneBadCall()
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    assert len(solos(fake)) == 2 and loop.check.call_attempts == 2 and loop.check.calls_in_key is True
+    first, second = (sf.read(loop.call_path, always_2d=True)[0][round(r.start * SR) + 400:round(r.end * SR) - 400]
+                     for r in loop.calls)
+    assert np.abs(first).max() > 0.1 and np.abs(second).max() > 0.1  # both calls are there
 
 
 def test_call_still_off_key_after_retries_warns(out_dir):
     spec = spec_from_params(call_params(2))
     fake = FakeBackend(off_key_takes=100)
     loop = generate_loop(spec, choose=lambda pref, w: fake)
-    assert len([c for c in fake.calls if c[0] == "inpaint"]) == generate.CALL_ATTEMPTS
+    assert len(solos(fake)) == generate.CALL_ATTEMPTS
     assert loop.check.calls_in_key is False
     assert any("still off key" in w for w in loop.warnings)
+
+
+def test_drums_are_not_checked_for_key(out_dir):
+    spec = spec_from_params(call_params(2, instrument="drums"))
+    fake = FakeBackend(off_key_takes=100)  # pitched content that is off key: irrelevant for drums
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    assert len(solos(fake)) == 1 and loop.check.calls_in_key is None and loop.check.calls_clean is True
+    assert "TrackType: Instrument" in loop.prompts["call"] and "rhythmic fills" in loop.prompts["call"]
+
+
+@pytest.mark.parametrize("instrument", list(generate.INSTRUMENTS))
+def test_every_instrument_gets_calls(out_dir, instrument):
+    loop = generate_loop(spec_from_params(call_params(2, instrument=instrument)), choose=lambda pref, w: FakeBackend())
+    assert len(loop.calls) == 2 and loop.check.calls_clean is True
+    assert generate.INSTRUMENTS[instrument][0] in loop.prompts["call"]
+
+
+def test_call_waits_for_the_next_note_when_the_bar_line_is_inside_one(out_dir):
+    spec = spec_from_params(call_params(2))
+    fake = FakeBackend(note_offset=0.25)  # notes start 0.25 s after each beat: the bar lines fall inside a note
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    call, _ = sf.read(loop.call_path, always_2d=True)
+    second = loop.calls[1]  # the call at bar 5 (the first one starts at 0, the track's own first note)
+    first_sound = np.argmax(np.abs(call[round(second.start * SR):]).max(axis=1) > 0.01) / SR
+    assert 0.1 < first_sound < 0.6  # it came in on the next note (0.25 s after the bar line), not on the ringing one
+    assert loop.check.calls_clean is True
 
 
 def test_off_key_backing_is_regenerated(out_dir):
@@ -321,12 +370,11 @@ def test_off_key_backing_is_regenerated(out_dir):
     assert loop.check.key_ok is True and loop.check.backing_attempts == 2
 
 
-def test_api_off_key_phrase_is_regenerated(out_dir):
+def test_api_off_key_calls_are_regenerated(out_dir):
     spec = spec_from_params(call_params(2))
     api = FakeBackend(name="api", max_regions=1, off_key_takes=1)
     loop = generate_loop(spec, choose=lambda pref, w: api)
-    phrases = [c for c in api.calls[1:]]
-    assert len(phrases) == 3  # 2 phrases, then the off-key one again
+    assert len(solos(api)) == 2  # the off-key solo take, then a new one
     assert loop.check.calls_in_key is True and loop.check.call_attempts == 2
 
 
@@ -353,14 +401,6 @@ def test_fading_backing_is_regenerated(out_dir):
     assert len([c for c in fake.calls if c[0] == "text_to_audio"]) == 2
     assert loop.check.tail_ok is True and loop.check.backing_attempts == 2
     assert checks.bar_loudness(sf.read(loop.backing_path, always_2d=True)[0].T, SR, spec.grid.bar_seconds)[-1] > 0.05
-
-
-def test_calls_are_inpainted_onto_the_backing(out_dir):
-    spec = spec_from_params(call_params(2))
-    fake = FakeBackend()
-    generate_loop(spec, choose=lambda pref, w: fake)
-    kind, regions, _ = fake.calls[1]
-    assert kind == "inpaint" and regions == [(r.start, r.end) for r in spec.call.calls(spec.grid)]
 
 
 # ---------- Sections and inpainted transitions ----------
@@ -466,7 +506,54 @@ def test_calls_repeat_through_sections_except_in_transitions(out_dir):
         assert not any(c.start < t.end and t.start < c.end for t in loop.transitions)
 
 
-def test_calls_without_demucs_still_work_and_warn(out_dir):
-    fake = FakeBackend()
-    loop = generate_loop(spec_from_params(call_params(2)), "local", choose=lambda pref, w: fake, out_dir=out_dir)
-    assert loop.calls and any("demucs is not installed" in w for w in loop.warnings)
+# ---------- Tempo ----------
+
+def test_backing_off_tempo_is_regenerated(out_dir):
+    spec = spec_from_params({**BASE, "mode": "play", "seed": 3})
+    fake = FakeBackend(off_tempo_backings=1)  # the first backing plays 7% too fast
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    assert len([c for c in fake.calls if c[0] == "text_to_audio"]) == 2
+    assert loop.check.backing_attempts == 2 and loop.check.bpm_ok is True
+    assert not any("Tempo check" in w for w in loop.warnings)
+
+
+def test_backing_still_off_tempo_after_retries_warns(out_dir):
+    spec = spec_from_params({**BASE, "mode": "play", "seed": 3})
+    fake = FakeBackend(off_tempo_backings=100)
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    assert loop.check.backing_attempts == generate.BACKING_ATTEMPTS and loop.check.bpm_ok is False
+    assert any("Tempo check" in w and f"after {generate.BACKING_ATTEMPTS} tries" in w for w in loop.warnings)
+
+
+def test_solo_take_off_tempo_is_made_again(out_dir):
+    spec = spec_from_params(call_params(2))
+    fake = FakeBackend(off_tempo_takes=1)  # the first solo take plays 7% too fast, so it would drift against the backing
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    assert len(solos(fake)) == 2 and loop.check.call_attempts == 2 and loop.check.calls_on_tempo is True
+    assert not any("not on" in w for w in loop.warnings)
+
+
+def test_solo_takes_that_stay_off_tempo_warn(out_dir):
+    spec = spec_from_params(call_params(2))
+    fake = FakeBackend(off_tempo_takes=100)
+    loop = generate_loop(spec, choose=lambda pref, w: fake)
+    assert len(solos(fake)) == generate.CALL_ATTEMPTS and loop.check.calls_on_tempo is False
+    assert loop.calls and any("not on 100 BPM" in w for w in loop.warnings)
+
+
+def test_no_beat_means_no_tempo():
+    assert checks.detect_bpm(np.zeros(SR * 5, dtype=np.float32), SR, 100) is None
+    assert checks.detect_bpm(in_key(Key.parse("E major"), 6.0).mean(0), SR, 100) is None  # a steady tone
+
+
+def test_call_mode_prompts_ask_for_tempo_and_room_play_mode_does_not():
+    call = spec_from_params(call_params(2)).style.prompt
+    play = spec_from_params({**BASE, "mode": "play"}).style.prompt
+    assert "exactly 100 BPM, 4/4, metronome-steady tempo" in call and call.endswith("E major")
+    assert "leaves space for a lead electric guitar" in call and "keeping the mid and upper range free" in call
+    assert not any(w in play for w in ("metronome", "leaves space")) and "100 BPM" in play
+    assert "chord progression" not in call
+    start_page = "TrackType: Music, Genre: Pop, folk, moving through distinct sections, changing every 16 bars, 100 BPM, C major"
+    text = spec_from_params(call_params(2, prompt=start_page, key="C major")).style.prompt
+    assert text.endswith("exactly 100 BPM, 4/4, metronome-steady tempo") and "one steady groove throughout" in text
+    assert "leaves space for a lead" in text and "chord progression" not in text
