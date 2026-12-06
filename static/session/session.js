@@ -292,7 +292,7 @@ class Timeline {
     }
 
     // Time ruler: a tick and label every 5 s, and a line through the timeline where a loop starts again.
-    ctx.font = `11px ${css("--font-mono")}`;
+    ctx.font = `11px ${css("--font-sans")}`;
     ctx.fillStyle = colors.muted;
     ctx.strokeStyle = colors.line;
     for (const [t, shown] of ticks) {
@@ -307,7 +307,7 @@ class Timeline {
       ctx.fillRect(x - 1, 0, 2, h - 16);
       ctx.font = `600 11px ${css("--font-sans")}`;
       ctx.fillText(text, x - ctx.measureText(text).width - 6, bottom - 6);
-      ctx.font = `11px ${css("--font-mono")}`;
+      ctx.font = `11px ${css("--font-sans")}`;
     }
 
     // Playhead.

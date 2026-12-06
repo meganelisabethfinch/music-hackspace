@@ -33,41 +33,41 @@
     position: sticky; top: 0; z-index: 100;
     display: flex; align-items: center; justify-content: space-between;
     height: var(--mh-height); padding: 0 16px; box-sizing: border-box;
-    background: #15181c; border-bottom: 1px solid #2a3038; color: #e6e8eb;
+    background: #0b0b0c; border-bottom: 1px solid #2a2a2c; color: #f2efe9;
     font-family: "Geist", ui-sans-serif, system-ui, sans-serif; font-size: 14px; line-height: 1.4;
   }
   .mh-nav { display: flex; align-items: baseline; gap: 20px; }
   .mh-brand { color: inherit; text-decoration: none; font-weight: 600; letter-spacing: 0.01em; }
-  .mh-link { color: #99a2ad; text-decoration: none; }
-  .mh-link:hover { color: #e6e8eb; }
+  .mh-link { color: #8f8b84; text-decoration: none; }
+  .mh-link:hover { color: #f2efe9; }
   .mh-menu { position: relative; }
   .mh-menu-button {
     display: grid; place-items: center; width: 36px; height: 36px; padding: 0;
-    background: none; border: 1px solid transparent; border-radius: 8px; color: inherit; cursor: pointer;
+    background: none; border: 1px solid transparent; border-radius: 2px; color: inherit; cursor: pointer;
   }
-  .mh-menu-button:hover, .mh-menu-button[aria-expanded="true"] { background: #232830; border-color: #2a3038; }
+  .mh-menu-button:hover, .mh-menu-button[aria-expanded="true"] { background: #121214; border-color: #2a2a2c; }
   .mh-menu-button svg { width: 18px; height: 18px; }
   .mh-menu-panel {
     position: absolute; right: 0; top: calc(100% + 8px); min-width: 280px; padding: 8px;
-    background: #1b1f24; border: 1px solid #2a3038; border-radius: 12px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
+    background: #121214; border: 1px solid #3d3c3a; border-radius: 2px; box-shadow: 0 12px 32px rgb(0 0 0 / 0.45);
   }
   .mh-menu-panel[hidden] { display: none; }
-  .mh-menu-heading { margin: 4px 8px 8px; font-size: 12px; color: #99a2ad; text-transform: uppercase; letter-spacing: 0.06em; }
+  .mh-menu-heading { margin: 4px 8px 8px; font-size: 12px; color: #8f8b84; }
   .mh-toggle {
     display: flex; align-items: center; justify-content: space-between; gap: 16px;
-    padding: 8px; border-radius: 8px; cursor: pointer;
+    padding: 8px; border-radius: 2px; cursor: pointer;
   }
-  .mh-toggle:hover { background: #232830; }
-  .mh-toggle-text small { display: block; font-size: 12px; color: #99a2ad; }
-  .mh-unavailable { cursor: not-allowed; color: #99a2ad; }
+  .mh-toggle:hover { background: #1e1e21; }
+  .mh-toggle-text small { display: block; font-size: 12px; color: #8f8b84; }
+  .mh-unavailable { cursor: not-allowed; color: #8f8b84; }
   .mh-unavailable:hover { background: none; }
   .mh-toggle input {
     appearance: none; flex: none; position: relative; width: 36px; height: 20px; margin: 0;
-    background: #3a424c; border-radius: 999px; cursor: inherit; transition: background 0.15s;
+    background: #3d3c3a; border-radius: 2px; cursor: inherit; transition: background 0.15s;
   }
   .mh-toggle input::after {
     content: ""; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px;
-    background: #e6e8eb; border-radius: 50%; transition: transform 0.15s;
+    background: #f2efe9; border-radius: 2px; transition: transform 0.15s;
   }
   .mh-toggle input:checked { background: #ff6a1a; }
   .mh-toggle input:checked::after { transform: translateX(16px); }
