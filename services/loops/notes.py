@@ -5,21 +5,16 @@ attack of the next one, so a plain cut either leaves a stray tail at the start o
 attack at its end. `cut_call` moves each cut to just before a note start instead.
 Audio is mono float32 unless stated."""
 from dataclasses import dataclass
-from typing import Optional, Sequence, Tuple
+from typing import Optional
 
 import numpy as np
+
+from .checks import _frames
 
 REACH = 0.1          # a note starting within this of the bar line counts as "on" it
 WAIT_FRACTION = 0.5  # a call may start this much of its length late, waiting for a note to start
 SOUNDING = 0.1       # a level above this share of the take's RMS means a note is sounding
 LOOKBACK = 0.06      # the cut goes at the quietest point this far before a note's start
-
-
-def _frames(y: np.ndarray, size: int, hop: int) -> np.ndarray:
-    if len(y) < size:
-        y = np.pad(y, (0, size - len(y)))
-    n = 1 + (len(y) - size) // hop
-    return y[np.arange(size)[None, :] + hop * np.arange(n)[:, None]] * np.hanning(size)
 
 
 def note_starts(y: np.ndarray, sr: int, min_gap: float = 0.07) -> np.ndarray:
@@ -89,8 +84,3 @@ def cut_call(y: np.ndarray, sr: int, start: float, end: float, starts: Optional[
     else:
         e2 = end
     return Cut(s2, e2, start_clean, end_clean)
-
-
-def cut_calls(y: np.ndarray, sr: int, spans: Sequence[Tuple[float, float]]) -> list:
-    starts = note_starts(y, sr)
-    return [cut_call(y, sr, s, e, starts) for s, e in spans]

@@ -239,18 +239,20 @@ def generate_calls(spec: LoopSpec, backend: Backend, backing: np.ndarray, prompt
             a, b = _samples(cut.start, sr), min(n, _samples(cut.end, sr))
             take = solo[:, a:b]
             fit = checks.key_fit(_mono(take), sr, spec.grid.key)
+            cut_clean = cut.start_clean and cut.end_clean
             ok = (fit >= checks.MIN_KEY_FIT or not pitched) and checks.rms(_mono(take)) >= MIN_CALL_RMS \
-                and cut.start_clean and cut.end_clean and take_on_tempo
+                and cut_clean and take_on_tempo
             if (ok, fit) > best[i]:
                 placed[i] = (a, take * _fade(b - a, _samples(CALL_FADE_IN, sr), _samples(CALL_FADE_OUT, sr))[None, :])
-                best[i], clean[i], tempo[i] = (ok, fit), cut.start_clean and cut.end_clean, take_on_tempo
+                best[i], clean[i], tempo[i] = (ok, fit), cut_clean, take_on_tempo
         attempt += 1
         todo = [i for i in todo if not best[i][0]]
+    kept = [p for p in placed if p is not None]
     layer = np.zeros((channels, n), dtype=np.float32)
-    for a, take in filter(None, placed):
+    for a, take in kept:
         layer[:, a:a + take.shape[1]] = take
-    held = np.concatenate([layer[:, a:a + t.shape[1]] for a, t in filter(None, placed)], axis=1)
-    over = np.concatenate([backing[:, a:a + t.shape[1]] for a, t in filter(None, placed)], axis=1)
+    held = np.concatenate([layer[:, a:a + t.shape[1]] for a, t in kept], axis=1)
+    over = np.concatenate([backing[:, a:a + t.shape[1]] for a, t in kept], axis=1)
     layer *= CALL_LEVEL * checks.rms(_mono(over)) / (checks.rms(_mono(held)) + 1e-9)
     return Calls(layer, [round(f, 3) for _, f in best], attempt, clean, tempo)
 

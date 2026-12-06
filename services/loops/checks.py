@@ -21,8 +21,8 @@ def _frames(y: np.ndarray, size: int, hop: int) -> np.ndarray:
 
 
 def detect_bpm(y: np.ndarray, sr: int, target: float, tolerance: float = 0.08) -> Optional[float]:
-    """Tempo within ±tolerance of `target` (None if there is no beat to measure), from autocorrelation of the spectral-flux onset envelope at one- and
-    two-bar lags (4/4). Assumes the music is near the target: it refines, it doesn't search all tempos."""
+    """Tempo within ±tolerance of `target` (None if there is no beat to measure), from autocorrelation of the
+    spectral-flux onset envelope at one- and two-bar lags (4/4). Assumes the music is near the target: it refines, it doesn't search all tempos."""
     hop = 256
     mag = np.abs(np.fft.rfft(_frames(y, 1024, hop), axis=1))
     onset = np.maximum(np.diff(np.log1p(mag), axis=0), 0).sum(1)
