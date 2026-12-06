@@ -23,8 +23,10 @@ INSTRUMENTS = {
     "flute": ("flute", "flute"),
 }
 
-# The start page's buildPrompt asks for sections that change every N bars. A loop must be one steady groove.
+# The start page's buildPrompt used to ask for sections that change every N bars (older links and saved settings may
+# still carry it). A loop, and each section, must be one steady groove.
 _SECTIONS = re.compile(r"moving through distinct sections, changing every \d+ bars")
+_BPM = re.compile(r"\b\d+(\.\d+)? BPM\b")
 
 
 @lru_cache(maxsize=1)
@@ -56,6 +58,9 @@ def backing_prompt(grid: Grid, instrument: str, artists=(), genres=(), prompt: O
     artists, genres = tuple(artists), tuple(genres)
     if prompt:
         text = _SECTIONS.sub("one steady groove throughout", prompt)
+        # The tempo always reaches the model, so the loop it makes fits the grid it is cut to.
+        if not _BPM.search(text):
+            text += f", {grid.bpm:g} BPM"
     else:
         desc = f"a {' and '.join(g.lower() for g in genres)} backing track" if genres else "a backing track"
         parts = ["TrackType: Music"]

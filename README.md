@@ -136,19 +136,22 @@ Tracks are saved in `audio/` (git-ignored). `duration` is capped to what the bac
 
 ### `POST /api/loops`
 
-One seamless backing loop from the start page's settings (the same fields as `sessionParams()` in `start-page/src/lib/jam.ts`). With **Transitions** on, the loop is made of several **sections**, each a different steady groove, joined by inpainted transitions (see below). In call mode the loop also has **calls**: the player's own instrument plays a phrase, then the band plays on alone for the same length while the player answers. Several different calls take turns, then the loop repeats.
+One seamless backing loop from the start page's settings (the same fields as `sessionParams()` in `start-page/src/lib/jam.ts`). With more than one **section**, the loop is made of several **sections**, each a different steady groove, joined by inpainted transitions (see below). In call mode the loop also has **calls**: the player's own instrument plays a phrase, then the band plays on alone for the same length while the player answers. Several different calls take turns, then the loop repeats.
 
 ```json
 {"prompt": "<buildPrompt() text, optional>", "instrument": "guitar", "artists": "Ed Sheeran", "genres": "Pop",
- "key": "E major", "tempo": 100, "mode": "call", "bars": 2, "transitions": 16, "length": 5, "seed": 7,
+ "key": "E major", "tempo": 100, "mode": "call", "bars": 2, "sections": 2, "section_bars": 16, "seed": 7,
  "backend": "auto"}
 ```
 
 - `mode`: `play` (8-bar backing only) or `call`. `bars` (call mode): trading 1, 2 or 4 bars, default 2.
 - Loop length in call mode = 2 × `bars` × variations (1s → 4 calls, 2s → 2, 4s → 2), so at least 8 bars.
-- `transitions`: a new section every N bars (0 or missing = one section, a single loop). A section is that many bars
-  rounded up to whole loops. `length` (minutes, default 5) sets how many sections: as many as fit, at least 2 and at
-  most 4; the whole track then repeats.
+- `sections` (1–4) of `section_bars` bars each (rounded up to whole loops: in call mode, whole call-and-response
+  cycles); the whole track then repeats. The start page lets the player set any two of tempo, length and sections and
+  works out the third (length = sections × section bars × 4 beats × 60 / tempo), so it always sends a tempo.
+  Older links' `transitions` (a new section every N bars) and `length` (minutes) still work.
+- `key` is optional: without it a key is picked at random from the seed (the same seed, the same key) and added to
+  the prompt; the calls and the checks use it too. The tempo is always in the prompt (added if missing).
 - The prompt's "moving through distinct sections" clause is replaced with "one steady groove throughout": each
   section is one steady groove, and the change comes from the sections. Without a prompt one is built from genres, artist tags, key and tempo.
 - 400 for bad input (key, tempo outside 40–240, bars not 1/2/4, loop over 110 s); 502 if generation fails.
@@ -179,7 +182,7 @@ How it is made (`services/loops/generate.py`):
 1. **Backing**: text-to-audio from the start page's prompt, 2 bars longer than the loop and cut (the model writes an ending near the length it is given). Regenerated (new seed, up to 3 tries) if its key is wrong or its last bar still fades out.
 2. **Calls, local model**: the backing goes back into the model and only the call bars are regenerated, with the player's instrument added (the backing is already the inpaint source, so the call prompt asks only for the lead over the top, as in `scripts/call_response.py`). So the calls follow the band's chords, key and groove. The inpaint redraws the whole call bar, so only its lead is kept: it is stem-separated (demucs `htdemucs_6s`) and added at 1.5x (`LEAD_GAIN`) over the **untouched** backing, which is exact in every bar. A call that is off key (vs the scale, or the backing's own fit in those bars) or whose lead is missing (the model played another instrument) is regenerated alone, in context, up to 4 passes. `mix.wav` is what to play; `call.wav` is the lead alone. demucs is optional: without it, a call keeps everything the model redrew in its bars (the band too), and the loop's `warnings` say so. It can also be turned off in the site menu (☰ → Generation → Stem separation), which makes call-mode loops faster to generate, with the same trade-off (no warning then); the switch is a cookie, `analysis_separation=off`, read by `/api/loops` and `/api/transitions`.
 3. **Calls, API**: separate phrases (text-to-audio) placed on the grid, because API inpaint takes one region per request and is far more expensive.
-4. **Sections** (with `transitions`): steps 1–3 are done once per section, each with its own seed, and each
+4. **Sections** (with `sections` over 1): steps 1–3 are done once per section, each with its own seed, and each
    section's loop is repeated to the section's length. Then the last 2 bars of every section are **inpainted** into a
    transition: the model gets a window of 4 bars before, the transition, and 4 bars of the next section after, and
    regenerates only the transition. The last section's transition leads into the first, so the whole track loops

@@ -609,8 +609,7 @@ function applyLoop(d, L = timeline.first) {
 }
 
 async function loadLoop() {
-  loading.show(config.loop.mode === "call" ? "Generating your loop and calls" : "Generating your loop",
-               "The first loop also loads the model.");
+  loading.show(config.loop.mode === "call" ? "Generating your loop and calls" : "Generating your loop");
   try {
     // One take per press of START: it goes in the URL, so a refresh asks for the same take and gets the same
     // loop back from the server instead of a new one.

@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { initialState, reducer, sessionParams, buildPrompt, INSTRUMENTS, INSTRUMENT_IDS, exchanges, exchangesNote, TRADING, DEFAULT_BARS, tradingNote, tradingSummary, startStatus, type Action, type JamState } from "../src/lib/jam";
+import { initialState, reducer, sessionParams, buildPrompt, INSTRUMENTS, INSTRUMENT_IDS, exchanges, exchangesNote, TRADING, DEFAULT_BARS, tradingNote, tradingSummary, startStatus, plan, lockedSetting, sectionsNote, type Action, type JamState } from "../src/lib/jam";
 
 const run = (...actions: Action[]): JamState => actions.reduce(reducer, initialState);
 // What the browser sees after navigating: the query string parsed back.
@@ -8,37 +8,38 @@ const roundTrip = (s: JamState) => Object.fromEntries(new URLSearchParams(sessio
 describe("sessionParams", () => {
   const s = run(
     { type: "instrument", name: "Guitar" }, { type: "artist", name: "Oasis" }, { type: "artist", name: "Frank Sinatra" },
-    { type: "tempo", value: 120 }, { type: "transitions", value: 8 }, { type: "root", value: "F#" }, { type: "mode", value: "minor" },
-    { type: "length", value: 3 },
+    { type: "tempo", value: 120 }, { type: "sections", value: 3 }, { type: "root", value: "F#" }, { type: "mode", value: "minor" },
   );
 
   it("round-trips every field through the query string", () => {
     expect(roundTrip(s)).toEqual({
       prompt: buildPrompt(s),
-      duration: "180",
+      duration: "96",         // 3 sections x 16 bars x 4 beats at 120 BPM
       instrument: "guitar",   // the session page's id, not the display name
       artists: "Oasis,Frank Sinatra",
       genres: "Rock,Jazz",
       key: "F# minor",
       tempo: "120",
-      transitions: "8",
-      length: "3",
+      sections: "3",
+      section_bars: "16",
       mode: "play",           // always sent; bars only in call mode
     });
   });
 
-  it("duration is length in minutes times 60, for every length", () => {
-    for (const m of [1, 2, 3, 4, 5, 6]) {
-      const p = roundTrip(run({ type: "length", value: m }));
-      expect(p.duration).toBe(String(m * 60));
-      expect(p.length).toBe(String(m));
-    }
+  it("any key: no key sent and none in the prompt (the server picks one)", () => {
+    const p = roundTrip(run({ type: "instrument", name: "Guitar" }, { type: "genre", name: "Jazz" }));
+    expect(p.key).toBeUndefined();
+    expect(p.prompt).not.toMatch(/ (major|minor)$/);
+    expect(p.prompt).toContain("100 BPM");  // the tempo always goes to the model
   });
 
-  it("transitions 0 (none) is sent as 0 and the prompt says one steady groove", () => {
-    const p = roundTrip(run({ type: "transitions", value: 0 }));
-    expect(p.transitions).toBe("0");
-    expect(p.prompt).toContain("one steady groove throughout");
+  it("the prompt asks for one steady groove whatever the sections (each is generated on its own)", () => {
+    for (const n of [1, 2, 4]) {
+      const p = roundTrip(run({ type: "sections", value: n }));
+      expect(p.sections).toBe(String(n));
+      expect(p.prompt).toContain("one steady groove throughout");
+      expect(p.prompt).not.toContain("changing every");
+    }
   });
 
   it("special characters survive encoding (apostrophe, dots, commas, hash)", () => {
@@ -101,25 +102,49 @@ describe("session mode", () => {
   });
 });
 
-describe("exchanges", () => {
-  const at = (length: number, tempo: number, bars: 2 | 4) =>
-    run({ type: "length", value: length }, { type: "tempo", value: tempo }, { type: "bars", value: bars });
+describe("tempo, length and sections", () => {
+  it("defaults: 2 sections of 16 bars at 100 BPM, 1:17, nothing locked", () => {
+    expect(plan(initialState)).toMatchObject({ tempo: 100, sections: 2, seconds: 76.8, error: "" });
+    expect(lockedSetting(initialState)).toBeNull();
+    expect(sectionsNote(initialState)).toBe("2 sections of 16 bars at 100 BPM: 1:17, then it repeats.");
+  });
+  it("length + sections -> tempo: 2 x 16 bars in 1 min is 128 BPM, and the tempo is locked", () => {
+    const s = run({ type: "length", value: 1 });
+    expect(plan(s)).toMatchObject({ tempo: 128, sections: 2, seconds: 60, error: "" });
+    expect(lockedSetting(s)).toBe("tempo");
+    expect(reducer(s, { type: "tempo", value: 90 })).toBe(s);  // locked: ignored
+  });
+  it("length + tempo -> sections: 2 min at 120 BPM with 16-bar sections is 3.75 -> 4", () => {
+    const s = run({ type: "sections", value: null }, { type: "tempo", value: 120 }, { type: "length", value: 2 });
+    expect(plan(s)).toMatchObject({ tempo: 120, sections: 4, error: "" });
+    expect(lockedSetting(s)).toBe("sections");
+  });
+  it("tempo + sections -> length", () => {
+    const s = run({ type: "tempo", value: 120 }, { type: "sections", value: 1 });
+    expect(plan(s).seconds).toBe(32);
+    expect(lockedSetting(s)).toBe("length");
+  });
+  it("a tempo out of range is an error and START is off: 4 x 16 bars in 1 min needs 256 BPM", () => {
+    const s = run({ type: "instrument", name: "Guitar" }, { type: "genre", name: "Jazz" }, { type: "sections", value: 4 }, { type: "length", value: 1 });
+    expect(plan(s).tempo).toBe(256);
+    expect(plan(s).error).toMatch(/needs 256 BPM/);
+    expect(startStatus(s).disabled).toBe(true);
+  });
+  it("only the length set: sections that fit at 100 BPM, then the tempo that makes it exact", () => {
+    const s = run({ type: "sections", value: null }, { type: "length", value: 1 });
+    expect(plan(s)).toMatchObject({ sections: 2, tempo: 128, seconds: 60 });
+  });
+  it("call mode rounds sections up to whole call-and-response cycles (4-bar trading: 16-bar cycles)", () => {
+    const s = run({ type: "sessionMode", value: "call" }, { type: "bars", value: 4 }, { type: "sectionBars", value: 8 });
+    expect(sessionParams(s).get("section_bars")).toBe("16");
+  });
+});
 
-  it("5 min, 100 BPM, 4 bars: bar 2.4 s, exchange 19.2 s, 300 / 19.2 = 15.625 -> 16", () => {
-    expect(exchanges(at(5, 100, 4))).toBe(16);
-  });
-  it("5 min, 120 BPM, 2 bars: bar 2 s, exchange 8 s, 300 / 8 = 37.5 -> 38", () => {
-    expect(exchanges(at(5, 120, 2))).toBe(38);
-  });
-  it("1 min, 60 BPM, 4 bars: bar 4 s, exchange 32 s, 60 / 32 = 1.875 -> 2", () => {
-    expect(exchanges(at(1, 60, 4))).toBe(2);
-  });
-  it("never below 1", () => {
-    expect(exchanges(at(1, 60, 4))).toBeGreaterThanOrEqual(1);
-    expect(exchanges({ ...at(1, 60, 4), length: 0.1 })).toBe(1);
-  });
-  it("note text", () => {
-    expect(exchangesNote(at(5, 100, 4))).toBe("About 16 exchanges over 5 min at 100 BPM.");
+describe("exchanges", () => {
+  it("per pass: 2 sections x 16 bars of 2-bar trading is 8 exchanges", () => {
+    const s = run({ type: "sessionMode", value: "call" });
+    expect(exchanges(s)).toBe(8);
+    expect(exchangesNote(s)).toBe("8 exchanges per pass (1:17) at 100 BPM.");
   });
 });
 
@@ -142,7 +167,7 @@ describe("trading options", () => {
     expect(tradingSummary(initialState)).toBe("2 bars each way");
     expect(tradingSummary(run({ type: "bars", value: 1 }))).toBe("1 bar each way");
   });
-  it("exchanges for 5 min, 100 BPM, 1 bar: exchange 4.8 s, 300 / 4.8 = 62.5 -> 63", () => {
-    expect(exchanges(run({ type: "bars", value: 1 }))).toBe(63);
+  it("exchanges for 1-bar trading: 2 sections x 16 bars / 2 = 16", () => {
+    expect(exchanges(run({ type: "bars", value: 1 }))).toBe(16);
   });
 });

@@ -93,7 +93,7 @@ export const tradingOption = (bars: Bars) => TRADING.find(t => t.bars === bars)!
 // The one-line explainer for the selected trading option, e.g.
 // "2 bars each way at 100 BPM. Learning. Long enough to hear a phrase and answer it."
 export function tradingNote(s: JamState): string {
-  return `${tradingSummary(s)} at ${s.tempo} BPM. ${tradingOption(s.bars).description}`;
+  return `${tradingSummary(s)} at ${plan(s).tempo} BPM. ${tradingOption(s.bars).description}`;
 }
 
 // Session sheet text, e.g. "2 bars each way".
@@ -116,20 +116,86 @@ export interface JamState {
   // tags for artists picked from the full list (curated artists use ARTISTS)
   extraTags: Record<string, string[]>;
   genresExpanded: boolean;
-  root: string;
+  root: string | null;  // null: any key (the server picks one at random, the same for the backing and the calls)
   mode: Mode;
   // "play": a band plays and you improvise. "call": the AI plays a phrase, then leaves you the same number of bars.
   sessionMode: SessionMode;
   bars: Bars;
-  length: number;
-  transitions: number;
-  tempo: number;
+  // Any two of tempo, length and sections can be set (null = Auto); the third follows from them (see plan).
+  tempo: number | null;
+  length: number | null;    // minutes: one pass through all the sections (the session then loops)
+  sections: number | null;  // 1..MAX_SECTIONS, each generated separately and joined by inpainted transitions
+  sectionBars: number;      // bars per section (in call mode, rounded up to whole call-and-response cycles)
 }
 
 export const initialState: JamState = {
   instrument: null, artists: [], genres: [], autoGenres: {}, shownArtists: [...FEATURED], extraTags: {}, genresExpanded: false,
-  root: "C", mode: "major", sessionMode: "play", bars: DEFAULT_BARS, length: 1, transitions: 16, tempo: 100,
+  root: null, mode: "major", sessionMode: "play", bars: DEFAULT_BARS, tempo: null, length: null, sections: 2, sectionBars: 16,
 };
+
+// ---- tempo, length and sections ----
+// One pass of the track is sections x section bars of 4/4, so length = sections * bars * 4 beats * 60 / tempo. Any
+// two settings fix the third; the tempo always goes to the model, so the loop it makes is the length we cut.
+export const TEMPO_MIN = 60, TEMPO_MAX = 180, DEFAULT_TEMPO = 100, MAX_SECTIONS = 4;
+export const SECTION_BARS = [8, 16, 32];
+export const LENGTHS = [0.5, 1, 1.5, 2, 3, 4, 5, 6];  // minutes
+export type Setting = "tempo" | "length" | "sections";
+
+// The unit the server generates: an 8-bar loop, or one call-and-response cycle (call + reply, for each of the call
+// variations: services/loops/types.py default_variations).
+export function loopBars(s: JamState): number {
+  return s.sessionMode === "call" ? 2 * s.bars * Math.max(2, Math.ceil(8 / (2 * s.bars))) : 8;
+}
+export function sectionBarsUsed(s: JamState): number {
+  const unit = loopBars(s);
+  return Math.ceil(s.sectionBars / unit) * unit;
+}
+
+// Which setting can't be changed because the other two decide it (null while fewer than two are set).
+export function lockedSetting(s: JamState): Setting | null {
+  const set = { tempo: s.tempo !== null, length: s.length !== null, sections: s.sections !== null };
+  const unset = (Object.keys(set) as Setting[]).filter(k => !set[k]);
+  return unset.length === 1 ? unset[0] : null;
+}
+
+export interface Plan { tempo: number; sections: number; seconds: number; derived: Setting[]; error: string }
+
+export const formatLength = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}`;
+
+// What will be generated. Unset settings follow from the set ones; with fewer than two set, the tempo defaults to
+// DEFAULT_TEMPO and the sections to as many as fit the length (or 1).
+export function plan(s: JamState): Plan {
+  const bars = sectionBarsUsed(s), beats = bars * 4;
+  const target = s.length === null ? null : s.length * 60;
+  let tempo = s.tempo, sections = s.sections;
+  const derived: Setting[] = [];
+  if (tempo === null && sections !== null && target !== null) {
+    tempo = Math.round(sections * beats * 60 / target);
+    derived.push("tempo");
+  } else if (sections === null && target !== null) {
+    const t = tempo ?? DEFAULT_TEMPO;
+    sections = Math.min(MAX_SECTIONS, Math.max(1, Math.round(target * t / (beats * 60))));
+    derived.push("sections");
+    if (tempo === null) {  // only the length set: the tempo that fits it exactly, if it's in range
+      tempo = Math.min(TEMPO_MAX, Math.max(TEMPO_MIN, Math.round(sections * beats * 60 / target)));
+      derived.push("tempo");
+    }
+  } else {
+    if (tempo === null) { tempo = DEFAULT_TEMPO; derived.push("tempo"); }
+    if (sections === null) { sections = 1; derived.push("sections"); }
+  }
+  if (s.length === null || !derived.includes("length")) derived.push("length");
+  const seconds = sections * beats * 60 / tempo;
+  let error = "";
+  if (tempo < TEMPO_MIN || tempo > TEMPO_MAX) {
+    error = `${sections} section${sections > 1 ? "s" : ""} of ${bars} bars in ${formatLength(target ?? seconds)} needs ${tempo} BPM; ` +
+      `the tempo can be ${TEMPO_MIN}-${TEMPO_MAX}. Change the length, the sections or the section length.`;
+  } else if (target !== null && s.sections === null && s.tempo !== null && Math.round(target * tempo / (beats * 60)) > MAX_SECTIONS) {
+    error = `${formatLength(target)} at ${tempo} BPM is more than ${MAX_SECTIONS} sections of ${bars} bars. ` +
+      "Pick a shorter length, a slower tempo or longer sections.";
+  }
+  return { tempo, sections, seconds, derived: [...new Set(derived)].filter(d => s[d] === null), error };
+}
 
 export function tagsFor(s: JamState, a: string): string[] {
   return ARTISTS[a] ?? s.extraTags[a] ?? [];
@@ -207,33 +273,39 @@ export function buildPrompt(s: JamState): string {
   parts.push(`${desc} for a soloist to improvise over`, joinAnd(band(s)));
   const tags = artistTags(s).kept;
   if (tags.length) parts.push(tags.join(", "));
-  parts.push(s.transitions ? `moving through distinct sections, changing every ${s.transitions} bars` : "one steady groove throughout");
-  parts.push("no lead melody", `${s.tempo} BPM`, `${s.root} ${s.mode}`);
+  // Sections (Transitions) are not asked of the model: each is generated separately as its own steady groove, and
+  // the sections are joined by inpainting (services/loops/generate.py).
+  parts.push("one steady groove throughout");
+  // The tempo always (set, or worked out from length and sections), so the loop the model makes is the one we cut.
+  // The key only if chosen: otherwise the server picks one at random and adds it (services/loops/prompts.py).
+  parts.push("no lead melody", `${plan(s).tempo} BPM`);
+  if (s.root) parts.push(`${s.root} ${s.mode}`);
   return parts.join(", ");
 }
 
 export function sectionsNote(s: JamState): string {
-  const barSecs = 4 * 60 / s.tempo;
-  return s.transitions
-    ? `About ${Math.max(1, Math.round(s.length * 60 / (barSecs * s.transitions)))} sections over ${s.length} min at ${s.tempo} BPM.`
-    : "The same groove for the whole track.";
+  const p = plan(s), bars = sectionBarsUsed(s);
+  const what = p.sections === 1 ? `One section of ${bars} bars` : `${p.sections} sections of ${bars} bars`;
+  return `${what} at ${p.tempo} BPM: ${formatLength(p.seconds)}, then it repeats.`;
 }
 
-// One exchange is a call plus a reply: 2 * bars bars of 4 beats.
+// One exchange is a call plus a reply: 2 * bars bars. Counted over one pass of the track.
 export function exchanges(s: JamState): number {
-  const barSecs = 4 * 60 / s.tempo;
-  return Math.max(1, Math.round(s.length * 60 / (2 * s.bars * barSecs)));
+  const p = plan(s);
+  return Math.max(1, Math.floor(p.sections * sectionBarsUsed(s) / (2 * s.bars)));
 }
 
 export function exchangesNote(s: JamState): string {
-  return `About ${exchanges(s)} exchanges over ${s.length} min at ${s.tempo} BPM.`;
+  return `${exchanges(s)} exchanges per pass (${formatLength(plan(s).seconds)}) at ${plan(s).tempo} BPM.`;
 }
 
 export function startStatus(s: JamState): { disabled: boolean; hint: string } {
   const missing: string[] = [];
   if (!s.instrument) missing.push("what you play");
   if (!s.artists.length && !s.genres.length) missing.push("an artist or a genre");
-  return { disabled: missing.length > 0, hint: missing.length ? `Choose ${joinAnd(missing)} to start.` : "" };
+  if (missing.length) return { disabled: true, hint: `Choose ${joinAnd(missing)} to start.` };
+  const { error } = plan(s);
+  return { disabled: Boolean(error), hint: error ? "The tempo, length and sections don't fit together." : "" };
 }
 
 export function shownGenres(s: JamState): string[] {
@@ -280,22 +352,25 @@ export function curatedNotShown(s: JamState): string[] {
   return Object.keys(ARTISTS).filter(a => !s.shownArtists.includes(a)).sort();
 }
 
-// Query string handed to /session when START is pressed. Lists are comma-joined; transitions is bars (0 = none);
-// duration is seconds and length is minutes; instrument ids are the session page's (sax, not Saxophone).
-// mode is always sent; bars only in call mode (the call is always played by the player's own instrument). The prompt is the same in both modes.
+// Query string handed to /session when START is pressed. Lists are comma-joined; instrument ids are the session
+// page's (sax, not Saxophone). The tempo, sections and section bars are the plan's (whatever was set or worked out);
+// duration is one pass in seconds. key is left out when any key will do (the server picks one). mode is always
+// sent; bars only in call mode (the call is always played by the player's own instrument). The prompt is the same in
+// both modes.
 export function sessionParams(s: JamState): URLSearchParams {
+  const p = plan(s);
   const params = new URLSearchParams({
     prompt: buildPrompt(s),
-    duration: String(s.length * 60),
+    duration: String(Math.round(p.seconds)),
     instrument: INSTRUMENT_IDS[s.instrument ?? ""] ?? "",
     artists: s.artists.join(","),
     genres: s.genres.join(","),
-    key: `${s.root} ${s.mode}`,
-    tempo: String(s.tempo),
-    transitions: String(s.transitions),
-    length: String(s.length),
-    mode: s.sessionMode,
   });
+  if (s.root) params.set("key", `${s.root} ${s.mode}`);
+  params.set("tempo", String(p.tempo));
+  params.set("sections", String(p.sections));
+  params.set("section_bars", String(sectionBarsUsed(s)));
+  params.set("mode", s.sessionMode);
   if (s.sessionMode === "call") params.set("bars", String(s.bars));
   return params;
 }
@@ -306,13 +381,14 @@ export type Action =
   | { type: "searchedArtist"; name: string; tags?: string[] }
   | { type: "genre"; name: string }
   | { type: "genresExpanded" }
-  | { type: "root"; value: string }
+  | { type: "root"; value: string | null }
   | { type: "mode"; value: Mode }
   | { type: "sessionMode"; value: SessionMode }
   | { type: "bars"; value: Bars }
-  | { type: "length"; value: number }
-  | { type: "transitions"; value: number }
-  | { type: "tempo"; value: number };
+  | { type: "length"; value: number | null }
+  | { type: "sections"; value: number | null }
+  | { type: "sectionBars"; value: number }
+  | { type: "tempo"; value: number | null };
 
 export function reducer(s: JamState, a: Action): JamState {
   switch (a.type) {
@@ -325,8 +401,10 @@ export function reducer(s: JamState, a: Action): JamState {
     case "mode": return { ...s, mode: a.value };
     case "sessionMode": return { ...s, sessionMode: a.value };
     case "bars": return { ...s, bars: a.value };
-    case "length": return { ...s, length: a.value };
-    case "transitions": return { ...s, transitions: a.value };
-    case "tempo": return { ...s, tempo: a.value };
+    // A setting the other two decide can't be set (the page disables it): set one of those to Auto first.
+    case "length": return lockedSetting(s) === "length" && a.value !== null ? s : { ...s, length: a.value };
+    case "sections": return lockedSetting(s) === "sections" && a.value !== null ? s : { ...s, sections: a.value };
+    case "tempo": return lockedSetting(s) === "tempo" && a.value !== null ? s : { ...s, tempo: a.value };
+    case "sectionBars": return { ...s, sectionBars: a.value };
   }
 }

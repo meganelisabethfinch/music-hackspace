@@ -488,3 +488,30 @@ def test_separation_can_be_turned_off(out_dir, monkeypatch):
     assert loop.calls and asked == [] and not any("demucs" in w for w in loop.warnings)
     generate_loop(spec_from_params(call_params(2)), "local", choose=lambda pref, w: fake, out_dir=out_dir)
     assert asked == ["electric guitar"]
+
+
+# ---------- Start page: sections x section bars, optional key ----------
+
+def test_sections_and_section_bars_from_the_start_page():
+    spec = spec_from_params({**BASE, "mode": "play", "sections": 3, "section_bars": 16})
+    assert (spec.sections, spec.bars_per_section) == (3, 16)
+    # call mode: rounded up to whole call-and-response cycles (4-bar trading: 16-bar cycles)
+    spec = spec_from_params(call_params(4, sections=2, section_bars=8))
+    assert (spec.sections, spec.bars_per_section) == (2, 16)
+
+
+def test_no_key_picks_one_from_the_seed_and_puts_it_in_the_prompt():
+    params = {**BASE, "mode": "call", "bars": 2, "key": "", "seed": 11,
+              "prompt": "TrackType: Music, a backing track, one steady groove throughout, no lead melody, 100 BPM"}
+    spec = spec_from_params(params)
+    assert spec.grid.key == spec_from_params(params).grid.key  # same seed, same key
+    assert spec.style.prompt.endswith(f", 100 BPM, {spec.grid.key}")
+    assert str(spec.grid.key) in call_prompt(spec.call, spec.grid)  # the calls are in the same key
+    keys = {str(spec_from_params({**params, "seed": s}).grid.key) for s in range(40)}
+    assert len(keys) > 5 and any("minor" in k for k in keys) and any("major" in k for k in keys)
+
+
+def test_a_chosen_key_is_not_added_twice_and_a_missing_tempo_is_added():
+    spec = spec_from_params({**BASE, "mode": "play", "key": "C# major", "tempo": 128,
+                             "prompt": "TrackType: Music, a backing track, C# major"})
+    assert spec.style.prompt == "TrackType: Music, a backing track, C# major, 128 BPM"

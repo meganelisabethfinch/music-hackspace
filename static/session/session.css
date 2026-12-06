@@ -106,6 +106,7 @@
 .loading-title { font-size: 15px; color: var(--color-ink); }
 .loading-timer { font-family: var(--font-mono); font-size: 24px; font-weight: 600; color: var(--color-accent); }
 .loading-note { font-size: 12px; color: var(--color-muted); max-width: 36em; }
+.loading-note:empty { display: none; }  /* no subtext: just the title and the timer */
 /* 3-2-1 countdown before the backing track starts */
 .countdown {
   position: fixed; inset: 0; z-index: 10;

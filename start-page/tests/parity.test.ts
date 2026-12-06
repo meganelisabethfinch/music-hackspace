@@ -3,7 +3,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import {
-  ARTISTS, initialState, reducer, buildPrompt, artistTags, band, sectionsNote, startStatus,
+  ARTISTS, initialState, reducer, buildPrompt, artistTags, band, startStatus,
   shownGenres, genreAutoText, curatedNotShown, buildSearchIndex, searchArtists, suggestGenre, type Action, type JamState,
 } from "../src/lib/jam";
 
@@ -56,6 +56,12 @@ function loadLegacy() {
   vm.runInContext(script, ctx);
   return { L: ctx.__legacy, els };
 }
+
+// The legacy mock started in C major and asked for sections in the prompt. Now any key is the default and each section
+// is generated on its own (always one steady groove), so the port starts from C major and the legacy prompt is
+// compared with that phrase replaced. Length and transitions became tempo / length / sections (tests/params.test.ts).
+const START: JamState = { ...initialState, root: "C" };
+const legacyPrompt = (p: string) => p.replace(/moving through distinct sections, changing every \d+ bars/, "one steady groove throughout");
 
 // ---- scenarios: an action sequence applied to both implementations ----
 type Step = ["instrument" | "artist" | "searched" | "genre" | "root" | "mode" | "length" | "transitions" | "tempo", string | number] | ["more"];
@@ -120,7 +126,7 @@ function realise(steps: Step[]): Step[] {
 }
 
 function applyNew(steps: Step[]): JamState {
-  let s = initialState;
+  let s = START;
   for (const st of steps) {
     let a: Action;
     switch (st[0]) {
@@ -131,8 +137,8 @@ function applyNew(steps: Step[]): JamState {
       case "more": a = { type: "genresExpanded" }; break;
       case "root": a = { type: "root", value: st[1] as string }; break;
       case "mode": a = { type: "mode", value: st[1] as "major" | "minor" }; break;
-      case "length": a = { type: "length", value: st[1] as number }; break;
-      case "transitions": a = { type: "transitions", value: st[1] as number }; break;
+      case "length": continue;       // decides the tempo or sections now, not the prompt's wording
+      case "transitions": continue;  // gone: sections are generated separately
       case "tempo": a = { type: "tempo", value: st[1] as number }; break;
     }
     s = reducer(s, a);
@@ -206,8 +212,8 @@ describe("legacy parity", () => {
       expect(Object.keys(s.autoGenres)).toEqual(Object.keys(L.state.autoGenres)); // insertion order drives the "Picked for you" text
 
       // prompt, tags, band
-      expect(buildPrompt(s)).toBe(L.buildPrompt());
-      expect(buildPrompt(s)).toBe(els["prompt"].textContent);
+      expect(buildPrompt(s)).toBe(legacyPrompt(L.buildPrompt()));
+      expect(buildPrompt(s)).toBe(legacyPrompt(els["prompt"].textContent));
       expect(norm(artistTags(s))).toEqual(norm(L.artistTags()));
       expect(norm(band(s))).toEqual(norm(L.band()));
 
@@ -215,7 +221,6 @@ describe("legacy parity", () => {
       const tagEls = els["artist-tags"].children;
       expect(tagEls.filter(e => !e.classes.has("off")).map(e => e._text)).toEqual(artistTags(s).kept);
       expect(tagEls.filter(e => e.classes.has("off")).map(e => e._text)).toEqual(artistTags(s).removed);
-      expect(sectionsNote(s)).toBe(els["sections-note"].textContent);
       const st = startStatus(s);
       expect(st.disabled).toBe(els["start"].disabled);
       expect(st.hint).toBe(els["start-hint"].textContent);
@@ -243,9 +248,9 @@ describe("legacy parity", () => {
     it(`curated artist ${artist}${INTENDED[artist] ? " (intended change)" : ""}`, () => {
       const { L } = loadLegacy();
       L.state.instrument = "Guitar"; L.toggleArtist(artist);
-      const s = reducer(reducer(initialState, { type: "instrument", name: "Guitar" }), { type: "artist", name: artist });
+      const s = reducer(reducer(START, { type: "instrument", name: "Guitar" }), { type: "artist", name: artist });
       if (!INTENDED[artist]) {
-        expect(buildPrompt(s)).toBe(L.buildPrompt());
+        expect(buildPrompt(s)).toBe(legacyPrompt(L.buildPrompt()));
         expect(norm(s.autoGenres)).toEqual(norm(L.state.autoGenres));
         return;
       }

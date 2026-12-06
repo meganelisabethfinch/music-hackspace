@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { band, buildPrompt, exchangesNote, sectionsNote, startStatus, tradingSummary, type JamState } from "../lib/jam";
+import { band, buildPrompt, exchangesNote, formatLength, plan, sectionsNote, startStatus, tradingSummary, type JamState } from "../lib/jam";
 import { LitButton } from "./LitButton";
 
 function Row({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
@@ -37,6 +37,7 @@ function Lines({ items, empty }: { items: string[]; empty: string }) {
 export function SessionSheet({ state, onStart }: { state: JamState; onStart: () => void }) {
   const { disabled, hint } = startStatus(state);
   const call = state.sessionMode === "call";
+  const p = plan(state);
   return (
     <aside aria-label="Session sheet" className="sticky top-6 flex max-h-[calc(100vh-3rem)] flex-col rounded-panel border border-line bg-panel shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-5">
@@ -60,12 +61,12 @@ export function SessionSheet({ state, onStart }: { state: JamState; onStart: () 
           <Row label="Band"><Lines items={band(state)} empty="" /></Row>
           <Row label="Genres"><Lines items={state.genres} empty="None chosen" /></Row>
           <Row label="Key" note="Checked after generating. Followed in about 6 of 10 tests.">
-            <span className="font-mono">{state.root} {state.mode}</span>
+            <span className="font-mono">{state.root ? `${state.root} ${state.mode}` : "Any (picked at random)"}</span>
           </Row>
           <Row label="Tempo" note="Followed in 8/8 test tracks.">
-            <span className="font-mono">{state.tempo} BPM</span>
+            <span className="font-mono">{p.tempo} BPM</span>
           </Row>
-          <Row label="Length"><span className="font-mono">{state.length} min</span></Row>
+          <Row label="Length"><span className="font-mono">{formatLength(p.seconds)}</span></Row>
           <Row label="Sections"><span className="font-mono text-[13px] leading-snug">{sectionsNote(state)}</span></Row>
           {call && <Row label="Exchanges"><span className="font-mono text-[13px] leading-snug">{exchangesNote(state)}</span></Row>}
         </dl>
