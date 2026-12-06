@@ -1,0 +1,236 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { LitButton } from "../../components/LitButton";
+import { formatTime } from "../data";
+import type { Playback } from "../analyse";
+
+const PX = 90;     // pixels per second of the take
+const ROW = 6;     // pixels per semitone
+const STRIP = 20;  // the chord names along the top
+
+/** The backing as it was heard: a generated loop's mix (backing + calls), else the file itself. */
+export const heardBacking = (file: string | null | undefined) =>
+  file ? `/media/${file.replace(/\/backing\.wav$/, "/mix.wav")}` : null;
+
+export type Listen = "recording" | "mix" | "notes";
+const LISTEN: { id: Listen; label: string }[] = [
+  { id: "recording", label: "Your recording" },
+  { id: "mix", label: "With backing" },
+  { id: "notes", label: "Transcription" },
+];
+
+/** Volumes of the recording and the backing for the mixer's position (0 = recording only, 1 = backing only): both
+ * full in the middle, each fading out towards the other end. */
+export const mixVolumes = (m: number) => ({ recording: Math.min(1, 2 * (1 - m)), backing: Math.min(1, 2 * m) });
+
+const hz = (pitch: number) => 440 * 2 ** ((pitch - 69) / 12);
+
+// The transcription, played by a small synth: each note a triangle wave with a short attack and release, scheduled
+// on an AudioContext against the take's clock (the take keeps playing, muted, so the playhead and seeking work the
+// same in every mode).
+class NoteSynth {
+  private ctx: AudioContext | null = null;
+  private out: GainNode | null = null;
+  private voices: OscillatorNode[] = [];
+
+  start(notes: Playback["notes"], from: number) {
+    this.stop();
+    if (!this.ctx) {
+      this.ctx = new AudioContext();
+      const limiter = this.ctx.createDynamicsCompressor();  // chords add up: keep them from clipping
+      this.out = this.ctx.createGain();
+      this.out.gain.value = 0.5;
+      this.out.connect(limiter).connect(this.ctx.destination);
+    }
+    const ctx = this.ctx, zero = ctx.currentTime + 0.03 - from;  // context time of take time 0
+    void ctx.resume();
+    for (const [s, e, pitch] of notes) {
+      if (e <= from) continue;
+      const on = Math.max(ctx.currentTime + 0.03, zero + s), off = Math.max(on + 0.05, zero + e);
+      const osc = ctx.createOscillator(), env = ctx.createGain();
+      osc.type = "triangle";
+      osc.frequency.value = hz(pitch);
+      env.gain.setValueAtTime(0, on);
+      env.gain.linearRampToValueAtTime(0.25, on + 0.005);
+      env.gain.exponentialRampToValueAtTime(0.12, on + 0.15);
+      env.gain.setValueAtTime(0.12, off);
+      env.gain.exponentialRampToValueAtTime(0.0001, off + 0.12);
+      osc.connect(env).connect(this.out!);
+      osc.start(on);
+      osc.stop(off + 0.15);
+      this.voices.push(osc);
+    }
+  }
+
+  stop() {
+    for (const v of this.voices) { try { v.stop(); } catch { /* already stopped */ } }
+    this.voices = [];
+  }
+
+  close() { this.stop(); void this.ctx?.close(); this.ctx = null; }
+}
+
+// The take, three ways: as recorded; with the backing looped under it in sync (the take started with the backing,
+// session.js) and a mixer between the two; or the transcribed notes on a synth. Below, the transcription as a piano
+// roll: notes on the chord's scale in the accent, the others hollow, the chords along the top, the calls of call and
+// response shaded (not analysed), a playhead that follows playback. Click the roll to jump there.
+export function TakePlayer({ take, backing, playback, seconds, tempo }: {
+  take: string; backing: string | null; playback: Playback; seconds: number | null; tempo: number | null;
+}) {
+  const takeEl = useRef<HTMLAudioElement>(null), backEl = useRef<HTMLAudioElement>(null);
+  const scroller = useRef<HTMLDivElement>(null);
+  const synth = useRef(new NoteSynth());
+  const [t, setT] = useState(0);
+  const [playing, setPlaying] = useState(false);
+  const [listen, setListen] = useState<Listen>(backing ? "mix" : "recording");
+  const [mix, setMix] = useState(0.5);
+  const [duration, setDuration] = useState(seconds ?? 0);
+
+  const notes = playback.notes;
+  const [lo, hi] = useMemo(() => {
+    const ps = notes.map(n => n[2]);
+    return ps.length ? [Math.min(...ps) - 2, Math.max(...ps) + 2] : [55, 79];
+  }, [notes]);
+  const width = Math.max(duration, 1) * PX, height = STRIP + (hi - lo + 1) * ROW;
+  const y = (pitch: number) => STRIP + (hi - pitch) * ROW;
+
+  // The backing's chords, pass after pass, over the length of the take.
+  const chords = useMemo(() => {
+    const L = playback.length, out: { x0: number; x1: number; name: string }[] = [];
+    if (!L) return out;
+    for (let k = 0; k * L < duration; k++)
+      for (const [s, e, name] of playback.chords)
+        if (k * L + s < duration) out.push({ x0: (k * L + s) * PX, x1: Math.min(k * L + e, duration) * PX, name });
+    return out;
+  }, [playback, duration]);
+  const bar = tempo ? (4 * 60) / tempo : null;
+
+  const sync = () => {
+    const a = takeEl.current, b = backEl.current;
+    if (!a || !b || !b.duration) return;
+    const want = a.currentTime % b.duration, off = Math.abs(b.currentTime - want);
+    if (off > 0.06 && off < b.duration - 0.06) b.currentTime = want;
+  };
+
+  // What each source plays in the chosen mode. The take always runs (it is the clock), muted for the transcription.
+  useEffect(() => {
+    const a = takeEl.current, b = backEl.current, v = mixVolumes(mix);
+    if (a) { a.muted = listen === "notes"; a.volume = listen === "mix" ? v.recording : 1; }
+    if (b) { b.muted = listen !== "mix"; b.volume = v.backing; }
+  }, [listen, mix]);
+
+  // The synth follows the mode and the playhead: (re)scheduled from where the take is.
+  useEffect(() => {
+    if (playing && listen === "notes") synth.current.start(notes, takeEl.current!.currentTime);
+    else synth.current.stop();
+  }, [playing, listen, notes]);
+  useEffect(() => () => synth.current.close(), []);
+
+  useEffect(() => {
+    if (!playing) return;
+    let raf = 0;
+    const tick = () => {
+      const a = takeEl.current!;
+      setT(a.currentTime);
+      sync();
+      const s = scroller.current, x = a.currentTime * PX;  // keep the playhead in view
+      if (s && (x < s.scrollLeft || x > s.scrollLeft + s.clientWidth * 0.85)) s.scrollLeft = x - s.clientWidth * 0.15;
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [playing]);
+
+  const toggle = async () => {
+    const a = takeEl.current!, b = backEl.current;
+    if (playing) { a.pause(); b?.pause(); setPlaying(false); return; }
+    sync();
+    try {
+      await Promise.all([a.play(), b?.play()]);
+      setPlaying(true);
+    } catch { a.pause(); b?.pause(); }
+  };
+
+  const seek = (e: React.MouseEvent<SVGSVGElement>) => {
+    const box = e.currentTarget.getBoundingClientRect();
+    const to = Math.max(0, Math.min(duration, ((e.clientX - box.left) / box.width) * duration));
+    takeEl.current!.currentTime = to;
+    setT(to);
+    sync();
+    if (playing && listen === "notes") synth.current.start(notes, to);
+  };
+
+  const ended = () => {
+    backEl.current?.pause();
+    setPlaying(false);
+    takeEl.current!.currentTime = 0;
+    setT(0);
+    scroller.current?.scrollTo({ left: 0 });
+  };
+
+  const fits = notes.filter(n => n[3] === true).length, judged = notes.filter(n => n[3] !== null).length;
+  const skipped = playback.skipped ?? [];
+  return (
+    <div className="mt-4 rounded-panel border border-line bg-panel-2 p-3.5">
+      <audio ref={takeEl} src={take} preload="auto" onEnded={ended}
+             onLoadedMetadata={e => Number.isFinite(e.currentTarget.duration) && setDuration(e.currentTarget.duration)} />
+      {backing && <audio ref={backEl} src={backing} preload="auto" loop />}
+      <div className="flex flex-wrap items-center gap-3">
+        <LitButton lit onClick={toggle} aria-label={playing ? "Pause" : "Play your take"}
+                   className="h-9 rounded-control px-4 text-sm font-semibold text-accent-ink">
+          {playing ? "Pause" : "Play"}
+        </LitButton>
+        <span className="font-mono text-sm text-muted">{formatTime(t)} / {formatTime(duration)}</span>
+        <div role="radiogroup" aria-label="Listen to" className="flex overflow-hidden rounded-control border border-line">
+          {LISTEN.filter(l => l.id !== "mix" || backing).map(l => (
+            <button key={l.id} type="button" role="radio" aria-checked={listen === l.id} onClick={() => setListen(l.id)}
+                    className={`h-9 px-3 text-sm ${listen === l.id ? "bg-raised text-ink" : "text-muted hover:text-ink"}`}>
+              {l.label}
+            </button>
+          ))}
+        </div>
+        {listen === "mix" && backing && (
+          <label className="flex items-center gap-2 text-xs text-muted">
+            You
+            <input type="range" min={0} max={1} step={0.01} value={mix} aria-label="Mix: your recording to the backing"
+                   onChange={e => setMix(+e.target.value)} className="w-28"
+                   style={{ ["--fill" as string]: `${mix * 100}%` }} />
+            Backing
+          </label>
+        )}
+        <span className="ml-auto flex items-center gap-3 text-xs text-muted">
+          <span className="flex items-center gap-1.5"><span className="inline-block h-2 w-3.5 rounded-[2px] bg-accent" />fits the chord</span>
+          <span className="flex items-center gap-1.5"><span className="inline-block h-2 w-3.5 rounded-[2px] border border-ink" />outside it</span>
+          {skipped.length > 0 && <span className="flex items-center gap-1.5"><span className="inline-block h-2 w-3.5 rounded-[2px] bg-raised" />call (not analysed)</span>}
+        </span>
+      </div>
+      <div ref={scroller} className="mt-3 overflow-x-auto rounded-sm bg-bg">
+        <svg width={width} height={height} onClick={seek} className="block cursor-pointer" role="img"
+             aria-label={`Your playing as notes: ${notes.length} notes${judged ? `, ${fits} of ${judged} on the chord's scale` : ""}`}>
+          {skipped.map(([s, e], i) => (
+            <rect key={i} x={s * PX} y={0} width={(e - s) * PX} height={height} className="fill-raised" opacity={0.6} />
+          ))}
+          {bar && Array.from({ length: Math.ceil(duration / bar) }, (_, i) => (
+            <line key={i} x1={i * bar * PX} x2={i * bar * PX} y1={STRIP} y2={height} className="stroke-line" />
+          ))}
+          {chords.map((c, i) => (
+            <g key={i}>
+              <line x1={c.x0} x2={c.x0} y1={0} y2={height} className="stroke-line-strong" strokeDasharray="2 3" />
+              {c.x1 - c.x0 > 24 && <text x={c.x0 + 4} y={14} className="fill-muted font-mono text-[11px]">{c.name}</text>}
+            </g>
+          ))}
+          {notes.map(([s, e, p, fit], i) => {
+            const on = s <= t && t < e;
+            return (
+              <rect key={i} x={s * PX} y={y(p) + 0.5} width={Math.max(2, (e - s) * PX)} height={ROW - 1} rx={1.5}
+                    className={fit === false ? "fill-transparent stroke-ink" : fit ? "fill-accent" : "fill-muted"}
+                    opacity={on ? 1 : 0.7} strokeWidth={fit === false ? 1 : 0}>
+                <title>{`${formatTime(s)}`}</title>
+              </rect>
+            );
+          })}
+          <line x1={t * PX} x2={t * PX} y1={0} y2={height} className="stroke-ink" strokeWidth={1.5} />
+        </svg>
+      </div>
+    </div>
+  );
+}

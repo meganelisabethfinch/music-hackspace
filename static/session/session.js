@@ -1015,12 +1015,14 @@ async function startMicrophone() {
   }
   micStream = mic;
   setMic("listening");
-  micScope.connect(audioContext, audioContext.createMediaStreamSource(mic));
+  const source = audioContext.createMediaStreamSource(mic);
+  micScope.connect(audioContext, source);
+  await startCapture(source);
   return true;
 }
 
 function stopMicrophone() {
-  stopRecording();
+  stopCapture();
   micStream?.getTracks().forEach(t => t.stop());  // releases the device (the browser's mic indicator goes off)
   micStream = null;
   micReady = null;
@@ -1088,8 +1090,8 @@ document.addEventListener("keydown", e => {
 audio.addEventListener("play", () => {
   playButton.textContent = "Pause"; playButton.ariaLabel = "Pause";
   finishButton.disabled = false;
-  startRecording();
 });
+audio.addEventListener("playing", startRecording);
 audio.addEventListener("pause", () => metronome.reset());
 audio.addEventListener("pause", () => {  // also fires when the track ends
   if (audio.ended && nextUp) return;  // a live transition is taking over: keep the mic on
@@ -1103,86 +1105,128 @@ audio.addEventListener("ended", () => {
 });
 
 // ---------------------------------------------------------------------------------------------------------
-// The take: while the backing track plays, the mic is also recorded, one clip per stretch of playing (Play to
-// Pause). Finish joins the clips into one mono WAV (the analysis can't read the browser's own WebM/MP4),
-// saves it with POST /api/takes and hands its URL to /complete as ?recording=, where it is analysed.
-// Each clip starts when the backing starts sounding: the recorder is started on "play" (when playback is asked
-// for), so whatever it caught before "playing" (when the backing is actually heard) is cut off.
+// The take: while the backing track is heard, the mic is captured as raw audio (capture-worklet.js), one stretch
+// per Play to Pause, joined end to end. It streams to the server as it comes in (POST /api/live-takes, then
+// .../audio every SEND_EVERY s), which separates and transcribes it while you play (services/improv/live_take.py).
+// Finish asks for the take as a WAV (.../finish) and hands its URL to /complete as ?recording=, with ?live= so the
+// analysis can use that work and only do the last seconds. If streaming fails, Finish builds the WAV here and saves
+// it with POST /api/takes instead (then the analysis does it all after Finish).
 // ---------------------------------------------------------------------------------------------------------
 const MAX_TAKE_SECONDS = 10 * 60;
-const clips = [];
-let recorder = null;
-let recorderStopped = Promise.resolve();
+const SEND_EVERY = 5;  // s
+const take = { chunks: [], length: 0, rate: 0, unsent: [], unsentLength: 0, id: null, seq: 0, failed: false,
+               sending: Promise.resolve() };
+let capturing = false;
+let captureNode = null;
+let captureLoaded = null;
 
-function startRecording() {
-  if (!micStream || recorder || typeof MediaRecorder === "undefined") return;
-  const r = new MediaRecorder(micStream);
-  const chunks = [];
-  let recordingAt = null, backingAt = null;  // event times (ms): the recorder started, the backing was heard
-  r.onstart = e => { recordingAt = e.timeStamp; };
-  const heard = e => { backingAt = e.timeStamp; };
-  audio.addEventListener("playing", heard, { once: true });
-  r.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-  recorderStopped = new Promise(resolve => {
-    r.onstop = () => {
-      audio.removeEventListener("playing", heard);
-      const lead = recordingAt !== null && backingAt !== null ? Math.max(0, backingAt - recordingAt) / 1000 : 0;
-      if (chunks.length) clips.push({ blob: new Blob(chunks, { type: r.mimeType }), lead });
-      resolve();
-    };
-  });
-  r.start();
-  recorder = r;
+/** Feed the mic into the capture worklet (its blocks are kept only while `capturing`). */
+async function startCapture(source) {
+  try {
+    captureLoaded ??= audioContext.audioWorklet.addModule(new URL("./capture-worklet.js", import.meta.url));
+    await captureLoaded;
+    captureNode = new AudioWorkletNode(audioContext, "capture");
+    captureNode.port.onmessage = e => { if (capturing) addToTake(e.data); };
+    source.connect(captureNode).connect(audioContext.destination);  // its output is silent; connected so it runs
+  } catch (e) {
+    console.info("The take can't be recorded in this browser:", e.message);
+  }
 }
 
+function stopCapture() {
+  stopRecording();
+  captureNode?.disconnect();
+  captureNode = null;
+}
+
+// Recording starts when the backing is actually heard ("playing"), so the take starts with the backing.
+function startRecording() { if (captureNode) capturing = true; }
 function stopRecording() {
-  if (recorder?.state === "recording") recorder.stop();
-  recorder = null;
+  capturing = false;
+  sendTake();
 }
 
-/** The clips as one mono 16-bit WAV (null if nothing was recorded), at most MAX_TAKE_SECONDS long. */
-async function takeWav() {
-  await recorderStopped;
-  if (!clips.length) return null;
-  const ctx = audioContext ?? new AudioContext();
-  const parts = [];
-  for (const clip of clips) {
-    const buf = await ctx.decodeAudioData(await clip.blob.arrayBuffer());
-    const skip = Math.min(buf.length, Math.round(clip.lead * buf.sampleRate));  // before the backing was heard
-    const mono = new Float32Array(buf.length - skip);
-    for (let ch = 0; ch < buf.numberOfChannels; ch++) {
-      const data = buf.getChannelData(ch);
-      for (let i = 0; i < mono.length; i++) mono[i] += data[skip + i] / buf.numberOfChannels;
-    }
-    parts.push(mono);
+function addToTake(block) {
+  take.rate = audioContext.sampleRate;
+  if (take.length >= MAX_TAKE_SECONDS * take.rate) return;
+  const pcm = new Int16Array(block.length);
+  for (let i = 0; i < block.length; i++) {
+    const v = Math.max(-1, Math.min(1, block[i]));
+    pcm[i] = v < 0 ? v * 0x8000 : v * 0x7fff;
   }
-  const rate = ctx.sampleRate;
-  const total = Math.min(parts.reduce((n, p) => n + p.length, 0), MAX_TAKE_SECONDS * rate);
-  const view = new DataView(new ArrayBuffer(44 + 2 * total));
+  take.chunks.push(pcm);
+  take.length += pcm.length;
+  take.unsent.push(pcm);
+  take.unsentLength += pcm.length;
+  if (take.unsentLength >= SEND_EVERY * take.rate) sendTake();
+}
+
+function joinPcm(chunks, length) {
+  const out = new Int16Array(length);
+  let at = 0;
+  for (const c of chunks) { out.set(c, at); at += c.length; }
+  return out;
+}
+
+/** Send what hasn't been sent yet, after what has (one request at a time, in order). */
+function sendTake() {
+  if (!take.unsentLength || take.failed) return take.sending;
+  const body = joinPcm(take.unsent, take.unsentLength);
+  take.unsent = [];
+  take.unsentLength = 0;
+  take.sending = take.sending.then(async () => {
+    if (take.failed) return;
+    if (!take.id) {
+      const r = await fetch("/api/live-takes", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sample_rate: take.rate, instrument: new URLSearchParams(location.search).get("instrument") }),
+      });
+      if (!r.ok) throw new Error(`starting the take: ${r.status}`);
+      take.id = (await r.json()).id;
+    }
+    const r = await fetch(`/api/live-takes/${take.id}/audio?seq=${take.seq}`, {
+      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: body.buffer,
+    });
+    if (!r.ok) throw new Error(`sending the take: ${r.status}`);
+    take.seq++;
+  }).catch(e => {
+    take.failed = true;  // Finish saves the take the other way
+    console.info("The take isn't being analysed while you play:", e.message);
+  });
+  return take.sending;
+}
+
+/** The take as one mono 16-bit WAV. */
+function takeWav() {
+  const pcm = joinPcm(take.chunks, take.length);
+  const view = new DataView(new ArrayBuffer(44));
   const text = (at, s) => [...s].forEach((c, i) => view.setUint8(at + i, c.charCodeAt(0)));
-  text(0, "RIFF"); view.setUint32(4, 36 + 2 * total, true); text(8, "WAVE");
+  text(0, "RIFF"); view.setUint32(4, 36 + 2 * pcm.length, true); text(8, "WAVE");
   text(12, "fmt "); view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true);
-  view.setUint32(24, rate, true); view.setUint32(28, 2 * rate, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
-  text(36, "data"); view.setUint32(40, 2 * total, true);
-  let at = 44, left = total;
-  for (const p of parts) {
-    for (let i = 0; i < p.length && left > 0; i++, left--, at += 2) {
-      const s = Math.max(-1, Math.min(1, p[i]));
-      view.setInt16(at, s < 0 ? s * 0x8000 : s * 0x7fff, true);
-    }
-  }
-  return new Blob([view.buffer], { type: "audio/wav" });
+  view.setUint32(24, take.rate, true); view.setUint32(28, 2 * take.rate, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+  text(36, "data"); view.setUint32(40, 2 * pcm.length, true);
+  return new Blob([view.buffer, pcm.buffer], { type: "audio/wav" });
 }
 
+/** Save the take: {url, live} (live: the id of the take processed while it was played), or null if nothing was
+ * recorded. */
 async function saveTake() {
-  const wav = await takeWav();
-  if (!wav) return null;
+  stopRecording();
+  if (!take.length) return null;
+  await sendTake();
+  if (!take.failed && take.id) {
+    try {
+      const r = await fetch(`/api/live-takes/${take.id}/finish`, { method: "POST" });
+      const d = await r.json().catch(() => ({}));
+      if (r.ok) return { url: d.url, live: d.live };
+    } catch { /* save it the other way */ }
+  }
   const form = new FormData();
-  form.append("audio", wav, "take.wav");
+  form.append("audio", takeWav(), "take.wav");
   const response = await fetch("/api/takes", { method: "POST", body: form });
   const data = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(data.error || `request failed (${response.status})`);
-  return data.url;
+  return { url: data.url, live: null };
 }
 
 // Save: keep the backing track and its analysis (key, chords, beats) in My sessions. The take recorded from
@@ -1235,8 +1279,9 @@ finishButton.addEventListener("click", async () => {
   try {
     if (!withoutTake) {
       loading.show("Saving your take");
-      const url = await saveTake();
-      if (url) next.searchParams.set("recording", url);
+      const saved = await saveTake();
+      if (saved) next.searchParams.set("recording", saved.url);
+      if (saved?.live) next.searchParams.set("live", saved.live);
     }
     location.href = next.pathname + next.search;
   } catch (e) {

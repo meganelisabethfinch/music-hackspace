@@ -24,6 +24,35 @@ def backing_for(path: str) -> BackingTrack:
     return analyse(*read_mono(path))
 
 
+# harmony.py's chord labels (madmom) -> backing.py's qualities. A plain triad is read as its diatonic seventh chord
+# (major -> maj7) so it has guide tones; "N" (no chord) stays None.
+_QUALITY = {"": "maj7", "maj7": "maj7", "7": "7", "m": "m7", "m7": "m7", "m7b5": "m7b5"}
+
+
+def chord_of(label: str):
+    from services.harmony import MADMOM_ROOTS
+    from services.metrics.backing import Chord
+
+    if label == "N":
+        return None
+    root = label[:2] if label[1:2] in ("b", "#") else label[:1]
+    return Chord(MADMOM_ROOTS[root], _QUALITY[label[len(root):]])
+
+
+def backing_with_chords(path: str) -> BackingTrack:
+    """backing_for, with madmom's chords (services/harmony.py: cleaner, and what /session shows) when madmom is
+    installed; else the chroma-template chords of backing.py, which change too often to judge a player by."""
+    from services import harmony
+
+    b = backing_for(path)
+    found = harmony.analyse(path)["chords"] if harmony.available()["chords"] else None
+    if not found:
+        return b
+    mids = (np.arange(len(b.chords)) + 0.5) * b.segment
+    chords = [next((chord_of(c["label"]) for c in found if c["start"] <= t < c["end"]), None) for t in mids]
+    return BackingTrack(chords, b.segment, b.chroma, beats=b.beats, key=b.key)
+
+
 def waveform_peaks(path: str, start: float = 0.0, end: Optional[float] = None, per_second: int = 50) -> dict:
     """Peak absolute amplitude (0 to 1, relative to the file's loudest sample) per 1/per_second s in [start, end)."""
     audio, sr = read_mono(path)

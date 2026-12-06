@@ -19,10 +19,11 @@ export const PLACEHOLDER_SUMMARY: SessionSummary = {
   playedSeconds: 134,
   trackSeconds: 150,
   metrics: {
-    chord_fit: stats(curve(0.79, 0.05)),
-    timing_spread: stats(curve(18, 6)),
-    note_density: stats(curve(3.2, 1.1)),
     swing: stats(curve(1.4, 0.15)),
+    guide_voice_leading: stats(curve(0.42, 0.1)),
+    chord_tones_spread: stats(curve(0.12, 0.03)),
+    chord_fit: stats(curve(0.79, 0.05)),
+    note_density: stats(curve(3.2, 1.1)),
   },
 };
 

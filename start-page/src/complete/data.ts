@@ -10,6 +10,7 @@ export type SessionSettings = {
   artists: string[];
   genres: string[];
   mode: string | null; // "play" (play along) or "call" (call and response)
+  file?: string | null; // the backing track in audio/ (its chords and beats are used by the analysis)
 };
 
 /** A metric the session can report (services/metrics), with how it is shown to a novice (app.py SESSION_METRICS). */
@@ -99,10 +100,11 @@ export function expertVerdict(mean: number, expert: [number, number] | null): st
 export const DEV_PAGE: PageData = {
   session: { instrument: "guitar", key: "E minor", tempo: 96, artists: ["Stevie Ray Vaughan"], genres: ["Blues"], mode: "play" },
   metrics: [
-    { name: "chord_fit", label: "Notes fit the chords", ends: ["clashing", "fitting"], range: [0, 1], expertRange: [0.78, 0.83], expertSource: "BebopNet (ISMIR 2020)" },
-    { name: "timing_spread", label: "Timing wobble", ends: ["tight", "loose"], range: [0, 60], expertRange: null, expertSource: null },
-    { name: "note_density", label: "Notes per second", ends: ["sparse", "busy"], range: [0, 10], expertRange: null, expertSource: null },
     { name: "swing", label: "Swing feel", ends: ["straight", "heavy swing"], range: [1, 3], expertRange: null, expertSource: null },
+    { name: "guide_voice_leading", label: "Leading into chord changes", ends: ["rarely", "often"], range: [0, 1], expertRange: null, expertSource: null, display: "percent" },
+    { name: "chord_tones_spread", label: "Chord-tone consistency", ends: ["steady", "all over"], range: [0, 0.3], expertRange: null, expertSource: null },
+    { name: "chord_fit", label: "Notes fit the chords", ends: ["clashing", "fitting"], range: [0, 1], expertRange: [0.78, 0.83], expertSource: "BebopNet (ISMIR 2020)", display: "percent" },
+    { name: "note_density", label: "Notes per second", ends: ["sparse", "busy"], range: [0, 10], expertRange: null, expertSource: null },
   ],
   replayUrl: "/session",
   startUrl: "/start",

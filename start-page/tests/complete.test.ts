@@ -31,7 +31,7 @@ describe("complete page helpers", () => {
 // The placeholders stand in for real data, so they must keep its shape (docs/player-analysis.md for /api/analyse).
 describe("placeholder data", () => {
   it("has a summary for every session metric", () => {
-    expect(Object.keys(PLACEHOLDER_SUMMARY.metrics)).toEqual(["chord_fit", "timing_spread", "note_density", "swing"]);
+    expect(Object.keys(PLACEHOLDER_SUMMARY.metrics)).toEqual(DEV_PAGE.metrics.map(m => m.name));
   });
 
   it("has /api/analyse's match shapes", () => {
@@ -45,7 +45,7 @@ describe("placeholder data", () => {
 });
 
 // Who to jam with next (analyse.ts): the session's recording, the simulated players and the path's story.
-import { analyseForm, instrumentOf, pathStory, personasFor, sharedTag, takeUrl, type Analysis } from "../src/complete/analyse";
+import { analyseForm, instrumentOf, liveId, pathStory, personasFor, sharedTag, takeUrl, type Analysis } from "../src/complete/analyse";
 
 describe("who to jam with next", () => {
   it("takes the recording only from this site", () => {
@@ -95,32 +95,41 @@ describe("who to jam with next", () => {
   });
 });
 
-import { PLAYED_METRICS, playedSummary, wavSeconds } from "../src/complete/analyse";
-import { formatMetric } from "../src/complete/data";
+import { playedSummary, wavSeconds } from "../src/complete/analyse";
+import { DEV_PAGE, formatMetric } from "../src/complete/data";
+import { mixVolumes } from "../src/complete/components/TakePlayer";
 
 describe("how you played, from the analysis", () => {
-  const analysed = (features: Record<string, number>, takeSeconds: number | null = 95) =>
-    ({ your_style: { tags: [], features }, takeSeconds } as unknown as Analysis);
+  const analysed = (metrics: Record<string, number | null>, takeSeconds: number | null = 95) =>
+    ({ your_style: { tags: [] }, metrics, takeSeconds } as unknown as Analysis);
 
-  it("turns the take's features into one value per tile", () => {
-    const s = playedSummary(analysed({ outside_share: 0.2, density: 3.4, space: 0.35, swing_ratio: 1.6, n_notes: 80 }));
-    expect(PLAYED_METRICS.map(m => m.name)).toEqual(Object.keys(s.metrics));
-    expect(s.metrics.in_key?.mean).toBeCloseTo(0.8);
+  it("shows the analysis's metrics in the page's tiles", () => {
+    const s = playedSummary(analysed({ swing: 1.6, chord_fit: 0.8, note_density: 3.4, guide_voice_leading: null }), DEV_PAGE.metrics);
+    expect(Object.keys(s.metrics)).toEqual(DEV_PAGE.metrics.map(m => m.name));
     expect(s.metrics.note_density).toEqual({ mean: 3.4, curve: [] });
     expect(s.metrics.swing?.mean).toBe(1.6);
+    expect(s.metrics.guide_voice_leading).toBeNull();  // not measured (e.g. no chord changes heard)
     expect(s.playedSeconds).toBe(95);
   });
 
-  it("leaves a tile empty when the take was too short to measure it", () => {
-    const s = playedSummary(analysed({ n_notes: 2 }, null));
-    expect(Object.values(s.metrics).every(m => m === null)).toBe(true);
-    expect(s.playedSeconds).toBeNull();
+  it("sends the backing track, for the chords", () => {
+    const live = "0123456789abcdef0123456789abcdef";
+    const form = analyseForm(new Blob(), { ...DEV_PAGE.session, file: "loops/ab12/backing.wav" }, liveId(`?live=${live}`));
+    expect(form.get("backing")).toBe("loops/ab12/backing.wav");
+    expect(form.get("live")).toBe(live);  // the take processed while it was played
+    expect(liveId("?live=../../etc")).toBeNull();
+  });
+
+  it("the player's mixer: both full in the middle, one alone at each end", () => {
+    expect(mixVolumes(0.5)).toEqual({ recording: 1, backing: 1 });
+    expect(mixVolumes(0)).toEqual({ recording: 1, backing: 0 });
+    expect(mixVolumes(1)).toEqual({ recording: 0, backing: 1 });
   });
 
   it("shows shares as percentages and the rest to 2 dp", () => {
-    const [inKey, density] = PLAYED_METRICS;
-    expect(formatMetric(inKey, 0.804)).toBe("80%");
-    expect(formatMetric(density, 3.4)).toBe("3.40");
+    const m = (n: string) => DEV_PAGE.metrics.find(x => x.name === n)!;
+    expect(formatMetric(m("chord_fit"), 0.804)).toBe("80%");
+    expect(formatMetric(m("note_density"), 3.4)).toBe("3.40");
   });
 
   it("reads a WAV's length from its header", () => {

@@ -15,13 +15,30 @@ export function takeUrl(search: string): string | null {
   return t && t.startsWith("/") && !t.startsWith("//") ? t : null;  // same site only
 }
 
+/** The take as processed while it was played (?live=, from POST /api/live-takes): the analysis reuses that work. */
+export function liveId(search: string): string | null {
+  const id = new URLSearchParams(search).get("live");
+  return id && /^[0-9a-f]{32}$/.test(id) ? id : null;
+}
+
 // ---- POST /api/analyse ------------------------------------------------------------------------------------
 
 export type Learn = { tag: string; kind: string };
 export type Step = { name: string; learn: Learn[]; tags: string[]; is_hero: boolean };
 export type MapPoint = { name: string; kind: string; x: number; y: number; popularity?: number };
+/** For the player: the lead's notes [start, end, pitch, fits the chord (null: no chord there)] in take time, and the
+ * backing's chords [start, end, name] over one pass of it (it loops every `length` s). services/improv/quality.py */
+export type Playback = {
+  notes: [number, number, number, boolean | null][];
+  chords: [number, number, string][];
+  length: number | null;
+  skipped?: [number, number][]; // the calls of call and response, in take time: silenced, not analysed
+};
+
 export type Analysis = {
   settings: { key: string; scale: string; tempo: number };
+  metrics?: Record<string, number | null>;
+  playback?: Playback; // services/improv/quality.py, by the names in app.py SESSION_METRICS
   your_style: { tags: { tag: string; weight: number; source: string }[]; features?: Record<string, number> };
   you_sound_like: ArtistMatch[];
   matches: Matches;
@@ -31,7 +48,7 @@ export type Analysis = {
 };
 
 /** The form /api/analyse reads: the session's settings, and its first artist as the hero. */
-export function analyseForm(take: Blob, s: SessionSettings): FormData {
+export function analyseForm(take: Blob, s: SessionSettings, live: string | null = null): FormData {
   const form = new FormData();
   form.append("audio", take, "take.wav");
   if (s.key) form.append("key", s.key);
@@ -39,6 +56,8 @@ export function analyseForm(take: Blob, s: SessionSettings): FormData {
   if (s.instrument && s.instrument !== "other") form.append("instrument", s.instrument);
   if (s.artists.length) { form.append("artists", s.artists.join(",")); form.append("hero", s.artists[0]); }
   if (s.genres.length) form.append("genres", s.genres.join(","));
+  if (s.file) form.append("backing", s.file);
+  if (live) form.append("live", live);
   return form;
 }
 
@@ -50,43 +69,28 @@ export function wavSeconds(header: ArrayBuffer, size: number): number | null {
   return byteRate ? Math.max(0, size - 44) / byteRate : null;
 }
 
-export async function analyseSession(url: string, s: SessionSettings): Promise<Analysis> {
+export async function analyseSession(url: string, s: SessionSettings, live: string | null = null): Promise<Analysis> {
   const audio = await fetch(url);
   if (!audio.ok) throw new Error("the session's recording could not be loaded");
   const take = await audio.blob();
-  const r = await fetch("/api/analyse", { method: "POST", body: analyseForm(take, s) });
+  const r = await fetch("/api/analyse", { method: "POST", body: analyseForm(take, s, live) });
   const body = await r.json().catch(() => ({}));
   if (r.status === 503) throw new Error("the analysis isn't set up on this server (see docs/player-analysis.md)");
   if (!r.ok) throw new Error(body.error ?? `the server answered ${r.status}`);
   return { ...body, takeSeconds: wavSeconds(await take.slice(0, 44).arrayBuffer(), take.size) } as Analysis;
 }
 
-// ---- How you played: the take's measurements (your_style.features, services/improv/features.py) -----------
+// ---- How you played: the take's metrics (services/improv/quality.py) -------------------------------------
+// The same tiles as the page's metrics (app.py SESSION_METRICS: the ones most linked to judged quality), measured on
+// the lead instrument's notes over the whole take.
 
-const metric = (name: string, label: string, ends: [string, string], range: [number, number],
-                display?: "percent"): MetricInfo => ({ name, label, ends, range, expertRange: null, expertSource: null, display });
-
-/** The tiles the summary shows for an analysed take, in order. */
-export const PLAYED_METRICS: MetricInfo[] = [
-  metric("in_key", "Notes in the key", ["outside", "in the key"], [0, 1], "percent"),
-  metric("note_density", "Notes per second", ["sparse", "busy"], [0, 10]),
-  metric("space", "Space between notes", ["packed", "spacious"], [0, 1], "percent"),
-  metric("swing", "Swing feel", ["straight", "heavy swing"], [1, 3]),
-];
-
-/** Each tile's value from the features (null where the take had too few notes to measure it), as a summary. */
-export function playedSummary(a: Analysis): SessionSummary {
-  const f = a.your_style.features ?? {};
-  const one = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) ? { mean: v, curve: [] } : null);
+/** Each tile's value (null where the take had too little to measure it, e.g. no chords known), as a summary. */
+export function playedSummary(a: Analysis, metrics: MetricInfo[]): SessionSummary {
+  const one = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? { mean: v, curve: [] } : null);
   return {
     playedSeconds: a.takeSeconds ?? null,
     trackSeconds: a.takeSeconds ?? 0,
-    metrics: {
-      in_key: one(f.outside_share == null ? undefined : 1 - f.outside_share),
-      note_density: one(f.density),
-      space: one(f.space),
-      swing: one(f.swing_ratio),
-    },
+    metrics: Object.fromEntries(metrics.map(m => [m.name, one(a.metrics?.[m.name])])),
   };
 }
 

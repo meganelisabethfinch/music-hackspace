@@ -148,6 +148,83 @@ def test_contract_start_page_instruments_are_known():
     assert len(ids) >= 5, ids
     unknown = [i for i in ids if i not in INSTRUMENTS]
     assert not unknown, f"start page instrument ids not known to /api/analyse: {unknown} (add them to INSTRUMENTS)"
+    from services.improv.lead import GROUPS
+    no_lead = [i for i in ids if i != "other" and i not in GROUPS]
+    assert not no_lead, f"start page instruments with no MuScriptor groups: {no_lead} (add them to lead.GROUPS)"
+    from muscriptor.tokenizer.mt3 import MT3_FULL_PLUS_GROUP_NAMES
+    from services.improv.lead import BLEED
+    unknown = {g for gs in GROUPS.values() for g in gs + BLEED} - set(MT3_FULL_PLUS_GROUP_NAMES)
+    assert not unknown, f"not MuScriptor instrument groups (muscriptor list-instruments): {unknown}"
+
+
+def test_quality_metrics_against_the_backing_chords():
+    """Swung eighths on F over Dm7 | G7 (F is a guide tone of both): swings 2:1, fits, leads into the change."""
+    from services.improv import quality
+    from services.metrics.backing import BackingTrack, Chord
+
+    backing = BackingTrack([Chord(2, "m7")] * 8 + [Chord(7, "7")] * 8, 0.5, beats=np.arange(0, 8, 0.5))
+    beats = np.arange(0, 16.5, 0.5)  # 120 BPM, two passes of the loop
+    times = np.sort(np.concatenate([beats[:-1], beats[:-1] + 1 / 3]))
+    notes = [Note(t, t + 0.15, 65, 1.0) for t in times]
+    m = quality.compute(notes, times, beats, backing)
+    assert m["swing"] == pytest.approx(2.0) and m["note_density"] == pytest.approx(4, abs=0.1)
+    assert m["chord_fit"] == 1 and m["guide_voice_leading"] == 1 and m["chord_tones_spread"] == 0
+    strum = [Note(t + d, t + 0.15, p, 1.0) for t in times for d, p in ((0, 53), (0.01, 57), (0.02, 60))]
+    assert quality.compute(strum, quality.strokes(strum), beats, backing)["note_density"] == m["note_density"]  # once each
+    off = quality.compute([Note(t, t + 0.15, 61, 1.0) for t in times], times, beats, backing)  # C#: off both chords
+    assert off["chord_fit"] == 0 and off["guide_voice_leading"] == 0
+    assert quality.compute(notes, times, beats)["chord_fit"] is None  # no backing, no chord metrics
+    p = quality.playback(notes[:2], backing)  # for /complete's player: the notes, and the chords of one pass
+    assert p["chords"] == [[0, 4, "Dm7"], [4, 8, "G7"]] and p["length"] == 8 and p["notes"][0] == [0, 0.15, 65, True]
+
+
+def test_call_and_response_finds_the_calls_pass_after_pass():
+    from services.improv.prepare import ANTICIPATE, call_regions
+
+    regions = call_regions([(0.0, 2.0), (4.0, 6.0)], 8.0, 13.0)  # a 2-bar call every 4 bars, over 1.6 passes
+    assert regions == [[0, 2 - ANTICIPATE], [4, 6 - ANTICIPATE], [8, 10 - ANTICIPATE], [12, 13]]
+
+
+def test_take_is_separated_and_transcribed_while_it_is_played(client, monkeypatch, tmp_path):
+    """Stand-in models: a note every second. Segments are done as the audio comes in; the rest at the end."""
+    import soundfile as sf
+
+    import app as app_module
+    from services.improv import lead, live_take, stems
+
+    def fake_transcribe(path, groups):
+        n = int(sf.info(path).duration)
+        return [("clean_electric_guitar", Note(i + 0.5, i + 0.7, 60, 1.0)) for i in range(n)]
+
+    monkeypatch.setattr(lead, "transcribe_all", fake_transcribe)
+    monkeypatch.setattr(stems, "separate", lambda y, sr, instrument: (y * 0.5, "guitar"))
+    monkeypatch.setattr(app_module, "TAKES_DIR", tmp_path)
+    sr, ten_s = 8000, (np.ones(80000) * 1000).astype("<i2").tobytes()
+    take_id = client.post("/api/live-takes", json={"sample_rate": sr, "instrument": "guitar"}).get_json()["id"]
+    for seq in range(3):
+        assert client.post(f"/api/live-takes/{take_id}/audio?seq={seq}", data=ten_s).status_code == 200
+    assert client.post(f"/api/live-takes/{take_id}/audio?seq=1", data=ten_s).status_code == 409  # a resend
+    take = live_take.get(take_id)
+    take.worker.join()
+    seg = int(live_take.SEGMENT * sr)
+    assert take.done >= seg and take.done % seg == 0  # whole segments done while still playing
+    url = client.post(f"/api/live-takes/{take_id}/finish").get_json()["url"]
+    assert sf.info(tmp_path / url.rsplit("/", 1)[1]).duration == 30
+    audio, heard, stem, _ = take.complete()  # the analysis: the last 10 s, then all of it
+    assert stem == "guitar" and len(audio) == 30 * sr and [n.start for _, n in heard] == [i + 0.5 for i in range(30)]
+    held = [("piano", Note(19.0, 20.0, 60, 1.0)), ("piano", Note(20.0, 21.0, 60, 1.0))]  # across a boundary at 20 s
+    assert [(n.start, n.end) for _, n in live_take.join_across(held, [20.0])] == [(19.0, 21.0)]  # cut, joined
+
+
+def test_lead_is_the_start_page_instrument_and_the_backing_is_dropped():
+    from services.improv.lead import pick_lead
+
+    n = lambda t, p: Note(t, t + 0.2, p, 1.0)
+    heard = [("clean_electric_guitar", n(i, 64 + i)) for i in range(5)] + [("acoustic_piano", n(i, 48)) for i in range(9)]
+    notes, kept, said = pick_lead(heard + [("drums", n(0, 36))], "guitar")
+    assert [x.pitch for x in notes] == [64, 65, 66, 67, 68] and kept == ["clean_electric_guitar"] and not said
+    notes, kept, said = pick_lead(heard, "sax")  # no sax heard: the busiest pitched part, and the notes say so
+    assert kept == ["acoustic_piano"] and len(notes) == 9 and said
 
 
 def test_contract_start_page_key_and_list_formats():
@@ -274,7 +351,7 @@ def test_analyse_end_to_end(client, tmp_path):
             "artists": "Miles Davis", "genres": "Jazz", "instrument": "sax"})
     assert r.status_code == 200, r.get_json()
     res = r.get_json()
-    assert set(res) == {"settings", "your_style", "you_sound_like", "matches", "notes", "journey", "map"}
+    assert set(res) == {"settings", "transcription", "metrics", "playback", "your_style", "you_sound_like", "matches", "notes", "journey", "map"}
     steps = res["journey"]["steps"]
     assert res["journey"]["hero"] == "Miles Davis" and steps[-1]["name"] == "Miles Davis"
     assert steps[0]["name"] == res["matches"]["mirror"]["name"]  # the path starts at your mirror match

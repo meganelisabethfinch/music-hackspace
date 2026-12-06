@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { MotionConfig } from "motion/react";
 import type { Matches, PageData, Persona } from "./data";
 import { PLACEHOLDER_MATCHES, PLACEHOLDER_PERSONAS, PLACEHOLDER_SOUNDS_LIKE, PLACEHOLDER_SUMMARY } from "./placeholder";
-import { analyseSession, peopleFor, playedSummary, PLAYED_METRICS, takeUrl, type Analysis } from "./analyse";
+import { analyseSession, liveId, peopleFor, playedSummary, takeUrl, type Analysis } from "./analyse";
 import { SummaryPanel } from "./components/SummaryPanel";
+import { heardBacking, TakePlayer } from "./components/TakePlayer";
 import { SoundsLike } from "./components/SoundsLike";
 import { PlayersLikeYou } from "./components/PlayersLikeYou";
 import { PathToHero, PathSkeleton } from "./components/PathToHero";
@@ -25,7 +26,7 @@ export default function CompleteApp({ data }: { data: PageData }) {
     const url = takeUrl(window.location.search);
     if (!url) return;
     let live = true;
-    analyseSession(url, data.session)
+    analyseSession(url, data.session, liveId(window.location.search))
       .then(analysis => live && setStatus({ state: "done", analysis }))
       .catch((e: Error) => {  // the page quietly keeps its sample data
         console.warn("Couldn't analyse the session:", e.message);
@@ -35,6 +36,7 @@ export default function CompleteApp({ data }: { data: PageData }) {
   }, [data.session]);
 
   const analysis = status.state === "done" ? status.analysis : null;
+  const recording = takeUrl(window.location.search);
   const panel = analysis ? "real" : status.state === "listening" ? "analysing" : "sample";
   const people = useMemo(() => (analysis ? peopleFor(analysis, data.session.instrument) : {}), [analysis, data.session.instrument]);
   const personas = analysis
@@ -55,8 +57,12 @@ export default function CompleteApp({ data }: { data: PageData }) {
     <MotionConfig reducedMotion="user">
       <main className="mx-auto flex max-w-[1320px] flex-col gap-6 px-8 pb-8 pt-5">
         <SummaryPanel data={data} state={panel}
-                      summary={analysis ? playedSummary(analysis) : PLACEHOLDER_SUMMARY}
-                      metrics={panel === "sample" ? data.metrics : PLAYED_METRICS} />
+                      summary={analysis ? playedSummary(analysis, data.metrics) : PLACEHOLDER_SUMMARY}
+                      metrics={data.metrics}
+                      player={analysis?.playback && recording && (
+                        <TakePlayer take={recording} backing={heardBacking(data.session.file)} playback={analysis.playback}
+                                    seconds={analysis.takeSeconds ?? null} tempo={data.session.tempo} />
+                      )} />
         <div className="grid grid-cols-2 items-start gap-6 max-[900px]:grid-cols-1">
           <SoundsLike artists={analysis?.you_sound_like ?? PLACEHOLDER_SOUNDS_LIKE} state={panel} />
           <PlayersLikeYou matches={analysis?.matches ?? PLACEHOLDER_MATCHES} personas={personas} state={panel}

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { LitButton } from "../../components/LitButton";
 import {
   expertVerdict, formatMetric, formatTime, fraction, sparkPath,
@@ -95,8 +96,9 @@ function TileSkeleton() {
 }
 
 // `metrics` are the tiles to show (default: the session metrics Flask describes); `state` says whose values they are.
-export function SummaryPanel({ data, summary, metrics = data.metrics, state = "sample" }: {
-  data: PageData; summary: SessionSummary; metrics?: MetricInfo[]; state?: PanelState;
+// `player`: the take's playback (TakePlayer), under the tiles, once it has been analysed.
+export function SummaryPanel({ data, summary, metrics = data.metrics, state = "sample", player }: {
+  data: PageData; summary: SessionSummary; metrics?: MetricInfo[]; state?: PanelState; player?: ReactNode;
 }) {
   const settings = settingsLine(data.session);
   return (
@@ -137,6 +139,7 @@ export function SummaryPanel({ data, summary, metrics = data.metrics, state = "s
           ? metrics.map(m => <TileSkeleton key={m.name} />)
           : metrics.map(m => <StatTile key={m.name} info={m} stats={summary.metrics[m.name] ?? null} end={summary.trackSeconds} />)}
       </div>
+      {player}
     </section>
   );
 }

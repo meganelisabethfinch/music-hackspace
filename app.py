@@ -29,13 +29,16 @@ app = Flask(__name__)
 AUDIO_DIR = stable_audio.OUTPUT_DIR
 SAVED_DIR = AUDIO_DIR / "saved"  # saved sessions (/my-sessions), one folder each
 
-# Metric dials for /session (not shown on the page for now): metric name (services/metrics) -> how it is
-# presented to a novice. "ends" label the two ends of the dial in words; "range" overrides the display range.
+# The metrics shown for a session (/complete's tiles; /session's dials, not shown on the page for now): the ones
+# most linked to judged quality in METRICS.md ([1], NIME 2015), strongest first. Metric name (services/metrics live,
+# services/improv/quality.py for the take) -> how it is presented to a novice. "ends" label the two ends of the dial
+# in words; "range" overrides the display range.
 SESSION_METRICS = {
-    "chord_fit": {"label": "Notes fit the chords", "ends": ["clashing", "fitting"]},
-    "timing_spread": {"label": "Timing wobble", "ends": ["tight", "loose"]},
-    "note_density": {"label": "Notes per second", "ends": ["sparse", "busy"]},
     "swing": {"label": "Swing feel", "ends": ["straight", "heavy swing"], "range": [1.0, 3.0]},
+    "guide_voice_leading": {"label": "Leading into chord changes", "ends": ["rarely", "often"], "display": "percent"},
+    "chord_tones_spread": {"label": "Chord-tone consistency", "ends": ["steady", "all over"]},
+    "chord_fit": {"label": "Notes fit the chords", "ends": ["clashing", "fitting"], "display": "percent"},
+    "note_density": {"label": "Notes per second", "ends": ["sparse", "busy"]},
 }
 
 
@@ -46,12 +49,18 @@ ANALYSIS_OPTIONS = {
     "beats": ("Backing track info", "Beat tracking", "madmom"),
     "chords": ("Backing track info", "Chord estimation", "madmom"),
     "sections": ("Backing track info", "Sections", None),
+    "stems": ("Player analysis", "Stem separation", "demucs"),
 }
+
+
+def _stems_available() -> bool:
+    """Demucs installed (its model is checked when the analysis loads it, and skipped with a note if missing)."""
+    return importlib.util.find_spec("demucs") is not None
 
 
 def analysis_settings() -> dict:
     """{name: {"group", "label", "needs", "available", "on"}} for each option, for this request."""
-    available = {**harmony.available(), "sections": True}
+    available = {**harmony.available(), "sections": True, "stems": _stems_available()}
     return {name: {"group": group, "label": label, "needs": needs, "available": available[name],
                    "on": available[name] and request.cookies.get(f"analysis_{name}") != "off"}
             for name, (group, label, needs) in ANALYSIS_OPTIONS.items()}
@@ -184,6 +193,7 @@ def complete():
             "artists": split("artists"),
             "genres": split("genres"),
             "mode": args.get("mode"),
+            "file": args.get("file"),  # the backing track, for the chord-based metrics
         },
         "metrics": [{**m, **SESSION_METRICS[m["name"]]}
                     for m in sessions.metric_descriptions(list(SESSION_METRICS), instrument=instrument)],
@@ -497,6 +507,7 @@ def create_transition():
 
 TAKES_DIR = AUDIO_DIR / "takes"
 MAX_TAKE_BYTES = 64 * 1024 * 1024  # 5 min of mono 16-bit audio at 48 kHz is about 29 MB
+MAX_TAKE_SECONDS = 10 * 60
 
 
 @app.post("/api/takes")
@@ -518,6 +529,50 @@ def save_take():
     return jsonify(url=url_for("media", filename=f"takes/{name}")), 201
 
 
+# The take while it is played (services/improv/live_take.py): /session streams the mic here, and the server separates
+# and transcribes it as it comes in, so the analysis after Finish only has the last seconds left to do.
+@app.post("/api/live-takes")
+def create_live_take():
+    """Start a take. JSON: sample_rate, instrument. Stem separation follows the site menu (as the analysis does)."""
+    from services.improv import live_take
+
+    data = request.get_json(silent=True) or {}
+    rate = int(data.get("sample_rate") or 0)
+    if not 8000 <= rate <= 192000:
+        return jsonify(error="sample_rate must be 8000-192000"), 400
+    take = live_take.create(rate, data.get("instrument") or None, separate=analysis_settings()["stems"]["on"])
+    return jsonify(id=take.id), 201
+
+
+@app.post("/api/live-takes/<take_id>/audio")
+def push_live_take(take_id):
+    """The next chunk of the take: mono 16-bit little-endian samples; ?seq= its number (0, 1, 2, ...)."""
+    from services.improv import live_take
+
+    take = live_take.get(take_id)
+    if take is None:
+        abort(404)
+    if (take.length + len(request.get_data()) // 2) / take.sr > MAX_TAKE_SECONDS:
+        return jsonify(error="the recording is too long"), 413
+    if not take.push(np.frombuffer(request.get_data(), dtype="<i2"), request.args.get("seq", -1, type=int)):
+        return jsonify(error=f"expected chunk {take.next_seq}"), 409
+    return jsonify(seconds=round(take.length / take.sr, 3), processed=round(take.done / take.sr, 3))
+
+
+@app.post("/api/live-takes/<take_id>/finish")
+def finish_live_take(take_id):
+    """Finish: the take as a WAV in audio/takes/; returns its URL (as POST /api/takes does)."""
+    from services.improv import live_take
+
+    take = live_take.get(take_id)
+    if take is None:
+        abort(404)
+    if not take.length:
+        return jsonify(error="nothing was recorded"), 400
+    path = take.finish(TAKES_DIR)
+    return jsonify(url=url_for("media", filename=f"takes/{Path(path).name}"), live=take.id), 201
+
+
 def _list_field(name):
     """A list from a form field: repeated fields, a JSON list, or a comma-separated string."""
     values = request.form.getlist(name)
@@ -536,6 +591,43 @@ def _float_field(name, default=None):
 
 def _deps_missing(e):
     return jsonify(error=f"analysis dependencies missing ({e}); python -m pip install -r requirements.txt"), 503
+
+
+def _live_field():
+    """The take as processed while it was played (form field `live`: the id from POST /api/live-takes), if any."""
+    from services.improv import live_take
+
+    return live_take.get(request.form.get("live"))
+
+
+def _calls_of(name):
+    """Call and response: the machine's calls in the backing loop ([start, end] s, from its loop.json) and the loop's
+    length, so the analysis can leave them out. ([], None) for anything else."""
+    path = safe_join(str(AUDIO_DIR), name) if name else None
+    meta = Path(path).with_name("loop.json") if path else None
+    if not meta or not meta.is_file() or not Path(path).is_file():
+        return [], None
+    try:
+        import soundfile as sf
+
+        calls = [(c["start"], c["end"]) for c in json.loads(meta.read_text()).get("calls", [])]
+        return calls, (sf.info(path).duration if calls else None)
+    except (ValueError, KeyError, OSError):
+        return [], None
+
+
+def _backing_field():
+    """The backing track the take was played over (form field `backing`: its file in audio/, as /session's ?file=),
+    analysed for its chords and beats (cached: /session started it when the track loaded); None if there's none."""
+    name = request.form.get("backing")
+    path = safe_join(str(AUDIO_DIR), name) if name else None
+    if not path or not Path(path).is_file():
+        return None
+    try:
+        return sessions.backing_with_chords(path)
+    except Exception:
+        app.logger.exception("couldn't analyse the backing track %s", name)
+        return None
 
 
 @app.post("/api/analyse")
@@ -559,6 +651,7 @@ def analyse():
         except ValueError as e:
             return jsonify(error=str(e)), 422
 
+    calls, loop_length = _calls_of(request.form.get("backing"))
     suffix = Path(upload.filename).suffix.lower() or ".wav"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         upload.save(tmp)
@@ -575,6 +668,11 @@ def analyse():
             latency=_float_field("latency", 0.0),
             debug=request.form.get("debug") in ("1", "true"),
             hero=request.form.get("hero") or None,
+            backing=_backing_field(),
+            separate=analysis_settings()["stems"]["on"],
+            calls=calls,
+            loop_length=loop_length,
+            live=_live_field(),
         )
     except ValueError as e:  # includes improv.AnalysisError: bad settings, too few notes
         return jsonify(error=str(e)), 422

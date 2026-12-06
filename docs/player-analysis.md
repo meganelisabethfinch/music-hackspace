@@ -24,6 +24,8 @@ model are fetched once, before starting the app:
 python -m pip install -r requirements.txt  # includes torch, Basic Pitch, transformers (CLAP), sentence-transformers
 bash scripts/setup_analysis_data.sh        # WASABI data (~350 MB) into wasabi/ (skipped if already there)
 bash scripts/download_clap_model.sh        # CLAP model (~600 MB) into the Hugging Face cache
+bash scripts/download_demucs_model.sh      # optional: Demucs htdemucs_6s (~105 MB), for stem separation
+bash scripts/download_muscriptor_model.sh  # optional: MuScriptor (~400 MB; accept its license on Hugging Face and log in first)
 pytest tests/test_analysis.py
 ```
 
@@ -54,6 +56,8 @@ Without the extra dependencies or data, `/api/analyse` answers `503` with the se
 | `grid_start` | no | `0.42` | Time (s) of the backing's first beat in the recording, if recorded over our backing. Enables the "behind / ahead of the beat" feature; otherwise the beat is estimated |
 | `latency` | no | `0.03` | Input latency (s) to subtract, measured once with a clap test |
 | `hero` | no | `Miles Davis` | The artist the player wants to sound like. Default: the first of `artists`. No hero, no `journey` |
+| `backing` | no | `loops/ab12/backing.wav` | The backing track in `audio/` the take was played over (`/session`'s `?file=`): its chords and beats give the beat grid and the chord metrics in `metrics` |
+| `live` | no | `9f2c…` (32 hex) | The take as processed while it was played (below); used if it is this take with these settings |
 | `debug` | no | `1` | Adds `debug` to the response: the transcribed notes, onsets and beats, e.g. to draw a piano roll |
 
 ```bash
@@ -107,6 +111,17 @@ const result = await (await fetch("/api/analyse", { method: "POST", body: form }
 }
 ```
 
+- `metrics`: how the take was played, on the lead's notes over the whole take: the metrics most linked to judged
+  quality in METRICS.md (`services/improv/quality.py`): `swing`, `guide_voice_leading`, `chord_tones_spread`,
+  `chord_fit`, `note_density`. Each is `null` when the take has too little to measure it; the chord metrics need
+  `backing` (chords from madmom when installed). `/complete` shows them as its tiles (`app.py SESSION_METRICS`).
+- `playback`: what `/complete`'s player draws under the tiles (it plays the take with the backing looped under it):
+  `notes` = the lead's notes as `[start, end, pitch, fits]` in take time (`fits`: on the scale of the chord under
+  its start; `null` with no chord there), `chords` = the backing's chords as `[start, end, name]` over one pass of
+  it, `length` = the backing's length (s), or `null` with no `backing`; `skipped` = the calls of call and response
+  as `[start, end]` in take time (transcribed, but their notes are left out of the analysis; shaded on the roll).
+  The player plays the take as recorded, with the backing (a mixer between the two), or the transcription on a
+  synth.
 - `score`: cosine similarity to the player (1 = identical style). A foil scores low by design.
 - `tags` on a match: that artist's WASABI style tags, for showing why they fit.
 - `your_style.tags[].source`: `notes` (what was played), `sound` (CLAP: timbre and mood) or `instrument`.
@@ -118,7 +133,29 @@ Errors: `400` no audio, `422` bad settings or too few notes ("play a little long
 
 ## How it works
 
-1. **Notes** (`services/improv/notes.py`): Spotify's Basic Pitch transcribes the recording into notes (pitch, start, end).
+**While it is played** (`live_take.py`): `/session` captures the mic as raw audio (`capture-worklet.js`) and streams
+it to `POST /api/live-takes` (JSON `sample_rate`, `instrument`), then `/api/live-takes/<id>/audio?seq=n` (16-bit mono
+PCM, every 5 s). The server separates and transcribes it 10 s at a time (whole MuScriptor chunks; Demucs gets 2 s of
+context either side), so by Finish only the last seconds are left. Finish calls `/api/live-takes/<id>/finish`, which
+writes the take (exactly the audio processed) to `audio/takes/` and returns its URL; `/complete` passes `live=<id>` to
+`/api/analyse`. If streaming fails, Finish builds the WAV in the browser and saves it with `POST /api/takes`, and the
+analysis does everything after Finish. `transcription.while_playing` says which happened.
+
+0. **Preparing the take** (`prepare.py`): with **Stem separation** on in the site menu (the default), Demucs
+   (`htdemucs_6s`, `stems.py`) keeps only the player's stem (guitar, piano, bass, drums, vocals; "other" for wind
+   and strings), dropping the backing that leaks into the mic. In call and response, the whole take is transcribed (calls
+   included, for context), then the notes that start in one of the machine's calls (from the loop's `loop.json`,
+   repeated each pass) are left out, so only the player's answers are analysed. Demucs's model
+   is loaded from the Hugging Face cache only (`bash scripts/download_demucs_model.sh`); without it the take is
+   analysed as recorded and `notes` says so. `transcription.stem` says which stem was kept.
+1. **Notes** (`services/improv/lead.py`): MuScriptor (`muscriptor-small`) transcribes every instrument it hears, each
+   note labelled with an instrument group, and only the **lead instrument's** notes (the start page's instrument,
+   e.g. guitar = acoustic, clean electric and distorted electric guitar) are kept. The backing leaking into the mic
+   is dropped as other instruments, and the onsets are the lead's own note starts. If few notes are heard as the
+   lead, the pitched part with the most notes is used (and `notes` says so). Without MuScriptor's model, Spotify's
+   Basic Pitch (`notes.py`) transcribes the whole recording and the onsets come from the audio.
+   `transcription` in the response says which: `{"model": "muscriptor-small", "lead": ["acoustic_guitar"],
+   "lead_notes": 84, "other_notes": {"acoustic_piano": 40, "drums": 61}}` or `{"model": "basic-pitch"}`.
 2. **Features to tags** (`features.py`): note density, space, blue notes, notes outside the scale, interval size,
    range, swing, syncopation and timing against the beat. Thresholds turn them into WASABI vocabulary tags
    (e.g. `virtuoso`, `blues`, `swing`, `laid back`). Swing and syncopation only count at moderate speeds,
