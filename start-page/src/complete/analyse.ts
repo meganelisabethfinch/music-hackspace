@@ -75,7 +75,12 @@ export async function analyseSession(url: string, s: SessionSettings, live: stri
   const audio = await fetch(url);
   if (!audio.ok) throw new Error("the session's recording could not be loaded");
   const take = await audio.blob();
-  const r = await fetch("/api/analyse", { method: "POST", body: analyseForm(take, s, live) });
+  const foreground = !document.hidden && document.hasFocus();
+  const r = await fetch("/api/analyse", {
+    method: "POST",
+    headers: { "X-Session-Foreground": foreground ? "1" : "0" },
+    body: analyseForm(take, s, live),
+  });
   const body = await r.json().catch(() => ({}));
   if (r.status === 503) throw new Error("the analysis isn't set up on this server (see docs/player-analysis.md)");
   if (!r.ok) throw new Error(body.error ?? `the server answered ${r.status}`);

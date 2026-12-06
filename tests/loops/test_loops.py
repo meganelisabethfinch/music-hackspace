@@ -58,6 +58,16 @@ def test_sections_are_generated_separately_then_joined_by_inpainting(out_dir):
     assert loop.seconds == pytest.approx(3 * 16 * 2.4) and len(loop.transitions) == 3
 
 
+def test_final_transition_fits_when_repeated_parts_round_short():
+    spec = spec_from_params(call_params(2, tempo=76, sections=2, section_bars=16))
+    fake = FakeBackend()
+    end = generate.transition_regions(spec)[-1].end
+    track = np.zeros((2, round(end * SR) - 1), dtype=np.float32)
+    backing, mix, _, regions = generate.join_sections(spec, fake, track, track, None)
+    assert backing.shape == mix.shape == track.shape
+    assert len(regions) == 2
+
+
 def test_auto_uses_api_when_local_model_wont_load(monkeypatch):
     from services.loops import backends
 
@@ -110,5 +120,5 @@ def test_route_returns_loop(client):
 
 @pytest.mark.parametrize("bad", [{"key": "Q minor"}, {"tempo": 20}, {"bars": 3}, {"backend": "cloud"}])
 def test_route_400(client, bad):
-    r = client.post("/api/loops", json={**call_params(2), **bad})
+    r = client.post("/api/loops", json={**call_params(2), "take": "invalid-loop-test", **bad})
     assert r.status_code == 400 and "error" in r.get_json()

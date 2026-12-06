@@ -410,7 +410,7 @@ def inpaint_transition(spec: LoopSpec, backend: Backend, track: np.ndarray, regi
     it leads out of one section into the next. A short window keeps within the model's length limit, and is one
     region per request (all the API takes)."""
     sr, total = backend.sample_rate, track.shape[1]
-    a, b = _samples(region.start, sr), _samples(region.end, sr)
+    a, b = _samples(region.start, sr), min(total, _samples(region.end, sr))
     context = _samples(spec.grid.seconds(CONTEXT_BARS), sr)
     window = track[:, np.arange(a - context, b + context) % total]
     out = backend.inpaint(window, [(context / sr, (context + b - a) / sr)], spec.style.prompt, seed, TRANSITION_CFG)
@@ -425,7 +425,7 @@ def join_sections(spec: LoopSpec, backend: Backend, backing: np.ndarray, heard: 
     regions = transition_regions(spec)
     filled = backing.copy()
     for j, r in enumerate(regions):
-        a, b = _samples(r.start, sr), _samples(r.end, sr)
+        a, b = _samples(r.start, sr), min(total, _samples(r.end, sr))
         filled[:, a:b] = inpaint_transition(spec, backend, backing, r, spec.seed + 3 + j * SECTION_SEED_STEP)
     env = call_envelope(total, sr, regions)[None, :]
     heard = filled * env + heard * (1 - env)

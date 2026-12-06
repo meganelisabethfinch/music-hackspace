@@ -19,8 +19,11 @@ import tempfile
 import threading
 import time
 import uuid
+from contextvars import Context
 
 import numpy as np
+
+from services.accelerator import request_priority
 
 from .notes import Note
 
@@ -66,7 +69,9 @@ class LiveTake:
             self.next_seq += 1
         self.touched = time.time()
         if self.transcribe and self.length - self.done >= (SEGMENT + CONTEXT) * self.sr and not self._busy():
-            self.worker = threading.Thread(target=self._catch_up, daemon=True)
+            context = Context()
+            context.run(request_priority.set, request_priority.get())
+            self.worker = threading.Thread(target=context.run, args=(self._catch_up,), daemon=True)
             self.worker.start()
         return True
 

@@ -4,6 +4,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 import uuid
 
 from dotenv import load_dotenv
@@ -13,7 +14,7 @@ load_dotenv()  # before other imports, so e.g. HF_HUB_OFFLINE applies when huggi
 from pathlib import Path  # noqa: E402
 
 import numpy as np  # noqa: E402
-from flask import Flask, abort, jsonify, redirect, render_template, request, send_from_directory, url_for  # noqa: E402
+from flask import Flask, abort, g, jsonify, redirect, render_template, request, send_from_directory, url_for  # noqa: E402
 from werkzeug.security import safe_join  # noqa: E402
 
 from services import harmony  # noqa: E402
@@ -21,8 +22,22 @@ from services import saved_sessions  # noqa: E402
 from services import loops  # noqa: E402
 from services import session as sessions  # noqa: E402
 from services import stable_audio  # noqa: E402
+from services.accelerator import request_priority  # noqa: E402
 
 app = Flask(__name__)
+
+
+@app.before_request
+def prioritize_model_request():
+    foreground = request.headers.get("X-Session-Foreground") == "1"
+    g.model_priority = request_priority.set((foreground, time.monotonic_ns()))
+
+
+@app.teardown_request
+def reset_model_priority(_error):
+    token = g.pop("model_priority", None)
+    if token is not None:
+        request_priority.reset(token)
 
 # Backing tracks: generated ones are saved here by services/stable_audio.py; any other audio file dropped in
 # here can be played with /session?file=<name>.
@@ -194,6 +209,17 @@ def complete():
     args = request.args
     instrument = args.get("instrument", "other").lower()
     saved_track = saved_track_info(args["saved"]) if args.get("saved") else None
+    file = args.get("file")
+    take = args.get("take", "")
+    cached_track = None
+    if not saved_track and not file and re.fullmatch(r"[A-Za-z0-9_-]{1,32}", take):
+        cache = LOOP_TAKES_DIR / f"{take}.json"
+        if cache.is_file():
+            cached_track = json.loads(cache.read_text())
+            file = cached_track.get("file")
+    file = file or args.get("backing")
+    harmony_url = saved_track["harmonyUrl"] if saved_track else url_for("harmony_of", filename=file) if file else None
+    beats_url = saved_track["beatsUrl"] if saved_track else url_for("beats_of", filename=file) if file else None
 
     def split(name):
         return [v for v in args.get(name, "").split(",") if v]
@@ -206,10 +232,12 @@ def complete():
             "artists": split("artists"),
             "genres": split("genres"),
             "mode": args.get("mode"),
-            "file": args.get("file"),  # the backing track, for the chord-based metrics
+            "file": file,  # the backing track, for the chord-based metrics
             "saved": saved_track["saved"] if saved_track else None,
         },
-        "backingUrl": saved_track["audioUrl"] if saved_track else None,
+        "backingUrl": (saved_track or cached_track or {}).get("audioUrl"),
+        "harmonyUrl": harmony_url,
+        "beatsUrl": beats_url,
         "metrics": [{**m, **SESSION_METRICS[m["name"]]}
                     for m in sessions.metric_descriptions(list(SESSION_METRICS), instrument=instrument)],
         # The same settings again; with ?file= the session reuses its track instead of generating a new one.
@@ -465,7 +493,7 @@ def create_loop():
             if path and Path(path).is_file():  # otherwise its files were deleted: generate a new loop
                 harmony.prepare(path, chords=analysis_settings()["chords"]["on"])
                 return jsonify(body)
-        response = _create_loop(data)
+        response = app.make_response(_create_loop(data))
         if response.status_code == 200:
             LOOP_TAKES_DIR.mkdir(parents=True, exist_ok=True)
             saved.write_text(json.dumps(response.get_json()))

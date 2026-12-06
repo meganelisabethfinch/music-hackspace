@@ -60,9 +60,10 @@ export default function CompleteApp({ data }: { data: PageData }) {
                       summary={analysis ? playedSummary(analysis, data.metrics) : PLACEHOLDER_SUMMARY}
                       metrics={data.metrics}
                       played={data.transcription !== false && !(analysis && !analysis.metrics)}
-                      player={analysis?.playback && recording && (
-                        <TakePlayer take={recording} backing={data.backingUrl ?? heardBacking(data.session.file)} playback={analysis.playback}
-                                    seconds={analysis.takeSeconds ?? null} tempo={data.session.tempo} />
+                      player={recording && (
+                        <TakePlayer take={recording} backing={data.backingUrl ?? heardBacking(data.session.file)} playback={analysis?.playback ?? null}
+                                    harmonyUrl={data.harmonyUrl} beatsUrl={data.beatsUrl}
+                                    seconds={analysis?.takeSeconds ?? null} tempo={data.session.tempo} />
                       )} />
         <div className="grid grid-cols-2 items-start gap-6 max-[900px]:grid-cols-1">
           <SoundsLike artists={analysis?.you_sound_like ?? PLACEHOLDER_SOUNDS_LIKE} state={panel} />

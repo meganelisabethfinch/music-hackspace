@@ -38,10 +38,11 @@ class LocalBackend:
         self.steps = steps
 
     def _run(self, prompt: str, seconds: float, seed: int, cfg: float, **kw) -> np.ndarray:
-        with stable_audio.local_lock:  # one generation at a time
+        with stable_audio.local_lock:
             out = self.model.generate(prompt=prompt, duration=float(seconds), steps=self.steps, cfg_scale=cfg,
                                       seed=seed, batch_size=1, sample_size=self.model.model_config["sample_size"], **kw)
-        return _fit(out[0].float().cpu().numpy(), round(seconds * self.sample_rate))
+            audio = out[0].float().cpu().numpy()
+        return _fit(audio, round(seconds * self.sample_rate))
 
     def text_to_audio(self, prompt, seconds, seed, cfg=1.0):
         return self._run(prompt, seconds, seed, cfg)

@@ -28,6 +28,8 @@ export type MetricInfo = {
 export type PageData = {
   session: SessionSettings;
   backingUrl?: string | null;
+  harmonyUrl?: string | null;
+  beatsUrl?: string | null;
   metrics: MetricInfo[];
   replayUrl: string | null;
   startUrl: string;

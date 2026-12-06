@@ -12,9 +12,10 @@ LeadUnavailable and the analysis proceeds without transcribed notes.
 from __future__ import annotations
 
 import logging
-import threading
 from collections import Counter
 from functools import lru_cache
+
+from services.stable_audio import local_lock
 
 from .notes import Note
 
@@ -42,10 +43,6 @@ BLEED = ["drums", "acoustic_bass", "electric_bass"]
 MIN_NOTES = 4  # fewer lead-labelled notes than this: the lead was probably labelled as another instrument
 
 
-# One model at a time on the GPU: a take processed while it is played (live_take.py) and an analysis can overlap.
-GPU = threading.RLock()
-
-
 class LeadUnavailable(RuntimeError):
     """MuScriptor isn't installed or its weights aren't cached."""
 
@@ -54,6 +51,7 @@ class LeadUnavailable(RuntimeError):
 def _model():
     """muscriptor-small, loaded once from the Hugging Face cache (never downloaded here)."""
     try:
+        import torch
         from huggingface_hub import hf_hub_download
         from muscriptor import TranscriptionModel
     except ImportError as e:
@@ -62,7 +60,10 @@ def _model():
         weights = hf_hub_download(REPO, "model.safetensors", local_files_only=True)
     except Exception as e:  # not in the cache
         raise LeadUnavailable(f"{REPO} is not downloaded; run bash scripts/download_muscriptor_model.sh") from e
-    return TranscriptionModel.load_model(weights)  # its config.json sits next to it
+    # Metal can abort the Flask process during concurrent playback analysis.
+    device = "cpu" if torch.backends.mps.is_available() else None
+    with local_lock:
+        return TranscriptionModel.load_model(weights, device=device)  # config.json sits next to the weights
 
 
 @lru_cache(maxsize=1)
@@ -100,8 +101,8 @@ def transcribe_all(audio_path: str, instruments: list[str] | None = None) -> lis
     from muscriptor.events import NoteEndEvent
 
     out = []
-    model = _model()
-    with GPU:
+    with local_lock:
+        model = _model()
         for e in model.transcribe(audio_path, instruments=instruments):
             if isinstance(e, NoteEndEvent):
                 s = e.start_event

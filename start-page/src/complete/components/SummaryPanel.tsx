@@ -149,8 +149,8 @@ export function SummaryPanel({ data, summary, metrics = data.metrics, state = "s
           ? metrics.map(m => <TileSkeleton key={m.name} />)
           : metrics.map(m => <StatTile key={m.name} info={m} stats={summary.metrics[m.name] ?? null} end={summary.trackSeconds} />)}
       </div>
-      {player}
       </>}
+      {player}
     </section>
   );
 }

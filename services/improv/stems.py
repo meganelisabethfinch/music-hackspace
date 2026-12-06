@@ -30,7 +30,7 @@ class StemsUnavailable(RuntimeError):
 
 @lru_cache
 def _model():
-    """htdemucs_6s from the Hugging Face cache (never downloaded here), on the GPU when there is one."""
+    """Load cached htdemucs_6s, using CUDA when available and CPU otherwise."""
     try:
         import torch
         import yaml
@@ -48,7 +48,7 @@ def _model():
         raise StemsUnavailable(f"{REPO} is not downloaded; run bash scripts/download_demucs_model.sh") from e
     model = BagOfModels(models, bag.get("weights"), bag.get("segment"))
     model.eval()
-    device = "mps" if torch.backends.mps.is_available() else "cuda" if torch.cuda.is_available() else "cpu"
+    device = "cuda" if torch.cuda.is_available() else "cpu"
     return model, device
 
 
@@ -71,14 +71,14 @@ def separate(audio: np.ndarray, sr: int, instrument: str | None) -> tuple[np.nda
     import torch
     from demucs.apply import apply_model
 
-    from .lead import GPU
+    from services.stable_audio import local_lock
 
     model, device = _model()
     stem = stem_for(instrument)
     x = librosa.resample(audio.astype(np.float32), orig_sr=sr, target_sr=model.samplerate) if sr != model.samplerate else audio
     mix = torch.from_numpy(np.stack([x] * model.audio_channels)).float()
     mean, std = mix.mean(), mix.std() + 1e-8  # as demucs.separate does
-    with torch.no_grad(), GPU:
+    with torch.no_grad(), local_lock:
         try:
             out = apply_model(model, ((mix - mean) / std)[None], device=device, progress=False)[0]
         except RuntimeError:  # an op the GPU backend lacks: the CPU always works

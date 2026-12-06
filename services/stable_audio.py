@@ -19,6 +19,8 @@ from typing import Optional
 
 import requests
 
+from services.accelerator import AcceleratorLock
+
 API_URL = "https://api.stability.ai/v2beta/audio/stable-audio-2/text-to-audio"
 # Same folder the /session page plays from (served by the /media route, git-ignored).
 OUTPUT_DIR = Path(__file__).resolve().parent.parent / "audio"
@@ -100,7 +102,9 @@ def _generate_api(prompt: str, duration: float, filename: str) -> None:
 
 
 _local_model = None
-_local_lock = threading.Lock()
+# MuScriptor also takes this lock because its timing hooks synchronize the
+# process-wide accelerator even when its own weights are on CPU.
+_local_lock = AcceleratorLock()
 
 
 def _get_local_model():

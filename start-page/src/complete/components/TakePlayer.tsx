@@ -5,7 +5,7 @@ import type { Playback } from "../analyse";
 
 const PX = 90;     // pixels per second of the take
 const ROW = 6;     // pixels per semitone
-const STRIP = 20;  // the chord names along the top
+const STRIP = 36;  // chord names and beat numbers above the notes
 const MIC_PLAYBACK_GAIN = 3;
 
 /** The backing as it was heard: a generated loop's mix (backing + calls), else the file itself. */
@@ -76,8 +76,14 @@ class NoteSynth {
 // take started with the backing, session.js), with a mixer between the two. Below, the transcription as a piano
 // roll: notes on the chord's scale in the accent, the others hollow, and the chords along the top.
 // Click the roll to move the playhead.
-export function TakePlayer({ take, backing, playback, seconds, tempo }: {
-  take: string; backing: string | null; playback: Playback; seconds: number | null; tempo: number | null;
+const NO_NOTES: Playback["notes"] = [];
+
+type ChordMark = { start: number; end: number; label: string };
+type BeatMark = { time: number; beat: number };
+
+export function TakePlayer({ take, backing, playback, seconds, tempo, harmonyUrl, beatsUrl }: {
+  take: string; backing: string | null; playback: Playback | null; seconds: number | null; tempo: number | null;
+  harmonyUrl?: string | null; beatsUrl?: string | null;
 }) {
   const takeEl = useRef<HTMLAudioElement>(null), backEl = useRef<HTMLAudioElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
@@ -89,8 +95,22 @@ export function TakePlayer({ take, backing, playback, seconds, tempo }: {
   const [withBacking, setWithBacking] = useState(Boolean(backing));
   const [mix, setMix] = useState(0.5);
   const [duration, setDuration] = useState(seconds ?? 0);
+  const [backingDuration, setBackingDuration] = useState(0);
+  const [chordMarks, setChordMarks] = useState<ChordMark[]>([]);
+  const [beatMarks, setBeatMarks] = useState<BeatMark[]>([]);
 
-  const notes = playback.notes;
+  useEffect(() => {
+    const controller = new AbortController();
+    const load = async (url: string) => {
+      const response = await fetch(url, { signal: controller.signal });
+      return response.ok ? response.json() : null;
+    };
+    if (harmonyUrl) void load(harmonyUrl).then(data => setChordMarks(data?.chords ?? [])).catch(() => {});
+    if (beatsUrl) void load(beatsUrl).then(data => setBeatMarks(data?.beats ?? [])).catch(() => {});
+    return () => controller.abort();
+  }, [harmonyUrl, beatsUrl]);
+
+  const notes = playback?.notes ?? NO_NOTES;
   const [lo, hi] = useMemo(() => {
     const ps = notes.map(n => n[2]);
     return ps.length ? [Math.min(...ps) - 2, Math.max(...ps) + 2] : [55, 79];
@@ -98,15 +118,27 @@ export function TakePlayer({ take, backing, playback, seconds, tempo }: {
   const width = Math.max(duration, 1) * PX, height = STRIP + (hi - lo + 1) * ROW;
   const y = (pitch: number) => STRIP + (hi - pitch) * ROW;
 
-  // The backing's chords, pass after pass, over the length of the take.
+  const loopLength = backingDuration || playback?.length;
+  const passes = loopLength ? Math.ceil(duration / loopLength) : 0;
+  // Repeat the backing annotations in recording time.
   const chords = useMemo(() => {
-    const L = playback.length, out: { x0: number; x1: number; name: string }[] = [];
-    if (!L) return out;
-    for (let k = 0; k * L < duration; k++)
-      for (const [s, e, name] of playback.chords)
-        if (k * L + s < duration) out.push({ x0: (k * L + s) * PX, x1: Math.min(k * L + e, duration) * PX, name });
+    const out: { x0: number; x1: number; name: string }[] = [];
+    if (!loopLength) return out;
+    const marks: Playback["chords"] = chordMarks.length
+      ? chordMarks.filter(c => c.label !== "N").map(c => [c.start, c.end, c.label])
+      : playback?.chords ?? [];
+    for (let k = 0; k < passes; k++)
+      for (const [s, e, name] of marks)
+        if (s < loopLength && k * loopLength + s < duration)
+          out.push({ x0: (k * loopLength + s) * PX, x1: Math.min(k * loopLength + Math.min(e, loopLength), duration) * PX, name });
     return out;
-  }, [playback, duration]);
+  }, [chordMarks, playback, duration, loopLength, passes]);
+  const beats = useMemo(() => {
+    if (!loopLength) return [];
+    return Array.from({ length: passes }, (_, k) => beatMarks
+      .filter(mark => mark.time < loopLength && k * loopLength + mark.time < duration)
+      .map(mark => ({ time: k * loopLength + mark.time, beat: mark.beat }))).flat();
+  }, [beatMarks, duration, loopLength, passes]);
   const bar = tempo ? (4 * 60) / tempo : null;
 
   const sync = () => {
@@ -190,21 +222,22 @@ export function TakePlayer({ take, backing, playback, seconds, tempo }: {
     <div className="mt-4 rounded-panel border border-line bg-panel-2 p-3.5">
       <audio ref={takeEl} src={take} preload="auto" onEnded={ended}
              onLoadedMetadata={e => Number.isFinite(e.currentTarget.duration) && setDuration(e.currentTarget.duration)} />
-      {backing && <audio ref={backEl} src={backing} preload="auto" loop />}
+      {backing && <audio ref={backEl} src={backing} preload="auto" loop
+                         onLoadedMetadata={e => Number.isFinite(e.currentTarget.duration) && setBackingDuration(e.currentTarget.duration)} />}
       <div className="flex flex-wrap items-center gap-3">
         <LitButton lit onClick={toggle} aria-label={playing ? "Pause" : "Play your take"}
                    className="h-9 rounded-control px-4 text-sm font-semibold text-accent-ink">
           {playing ? "Pause" : "Play"}
         </LitButton>
         <span className="font-mono text-sm text-muted">{formatTime(t)} / {formatTime(duration)}</span>
-        <div role="radiogroup" aria-label="Listen to" className="flex overflow-hidden rounded-control border border-line">
+        {notes.length > 0 && <div role="radiogroup" aria-label="Listen to" className="flex overflow-hidden rounded-control border border-line">
           {LISTEN.map(l => (
             <button key={l.id} type="button" role="radio" aria-checked={listen === l.id} onClick={() => setListen(l.id)}
                     className={`h-9 px-3 text-sm ${listen === l.id ? "bg-raised text-ink" : "text-muted hover:text-ink"}`}>
               {l.label}
             </button>
           ))}
-        </div>
+        </div>}
         {backing && (
           <button type="button" aria-pressed={withBacking} onClick={() => setWithBacking(w => !w)}
                   className={`h-9 rounded-control border px-3 text-sm ${withBacking ? "border-ink bg-raised text-ink" : "border-line text-muted hover:text-ink"}`}>
@@ -220,15 +253,21 @@ export function TakePlayer({ take, backing, playback, seconds, tempo }: {
             Backing
           </label>
         )}
-        <span className="ml-auto flex items-center gap-3 text-xs text-muted">
+        {chords.length > 0 && <span className="ml-auto flex items-center gap-3 text-xs text-muted">
           <span className="flex items-center gap-1.5"><span className="inline-block h-2 w-3.5 rounded-[2px] bg-accent" />fits the chord</span>
           <span className="flex items-center gap-1.5"><span className="inline-block h-2 w-3.5 rounded-[2px] border border-ink" />outside it</span>
-        </span>
+        </span>}
       </div>
-      <div ref={scroller} className="mt-3 overflow-x-auto rounded-sm bg-bg">
+      {(playback || chords.length > 0 || beats.length > 0) && <div ref={scroller} className="mt-3 overflow-x-auto rounded-sm bg-bg">
         <svg width={width} height={height} onClick={seek} className="block cursor-pointer" role="img"
-             aria-label={`Your playing as notes: ${notes.length} notes${judged ? `, ${fits} of ${judged} on the chord's scale` : ""}`}>
-          {bar && Array.from({ length: Math.ceil(duration / bar) }, (_, i) => (
+             aria-label={`Playback timeline with ${notes.length} player notes, ${chords.length} backing chord regions and ${beats.length} detected beats${judged ? `, ${fits} notes on the chord's scale` : ""}`}>
+          {beats.map(({ time, beat }) => (
+            <g key={time}>
+              <line x1={time * PX} x2={time * PX} y1={STRIP - 17} y2={height} className={beat === 1 ? "stroke-line-strong" : "stroke-line"} />
+              <text x={time * PX + 3} y={STRIP - 5} className="fill-muted font-mono text-[10px]">{beat}</text>
+            </g>
+          ))}
+          {!beats.length && bar && Array.from({ length: Math.ceil(duration / bar) }, (_, i) => (
             <line key={i} x1={i * bar * PX} x2={i * bar * PX} y1={STRIP} y2={height} className="stroke-line" />
           ))}
           {chords.map((c, i) => (
@@ -249,7 +288,7 @@ export function TakePlayer({ take, backing, playback, seconds, tempo }: {
           })}
           <line x1={t * PX} x2={t * PX} y1={0} y2={height} className="stroke-ink" strokeWidth={1.5} />
         </svg>
-      </div>
+      </div>}
     </div>
   );
 }

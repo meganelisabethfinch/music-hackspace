@@ -3,6 +3,7 @@
 const config = JSON.parse(document.getElementById("session-config").textContent);
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const formatTime = t => `${Math.floor(t / 60)}:${String(Math.floor(t % 60)).padStart(2, "0")}`;
+const foregroundHeader = () => ({ "X-Session-Foreground": Number(!document.hidden && document.hasFocus()).toString() });
 
 // A stretch of the timeline played from one audio file: its track placed at `origin` (seconds on the timeline),
 // repeating every `period` seconds if it loops, up to `until` (where the next layer takes over; Infinity for the
@@ -490,7 +491,7 @@ nextForm?.addEventListener("submit", async e => {
   const timer = setInterval(tick, 250);
   try {
     const response = await fetch("/api/transitions", {
-      method: "POST", headers: { "Content-Type": "application/json" },
+      method: "POST", headers: { ...foregroundHeader(), "Content-Type": "application/json" },
       body: JSON.stringify({ from: currentLoop.id, ...fields }),
     });
     const d = await response.json().catch(() => ({}));
@@ -617,7 +618,7 @@ async function loadLoop() {
     const take = new URL(window.location.href).searchParams.get("take") || Math.random().toString(36).slice(2, 10);
     setUrlParams({ take });
     const response = await fetch("/api/loops", {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...config.loop, take }),
+      method: "POST", headers: { ...foregroundHeader(), "Content-Type": "application/json" }, body: JSON.stringify({ ...config.loop, take }),
     });
     const d = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(d.error || `request failed (${response.status})`);
@@ -652,7 +653,7 @@ async function loadTrack() {
   try {
     const response = await fetch("/api/generate", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { ...foregroundHeader(), "Content-Type": "application/json" },
       body: JSON.stringify({ prompt: gen.prompt, duration: gen.duration, take }),
     });
     const data = await response.json().catch(() => ({}));
@@ -1185,7 +1186,7 @@ function sendTake() {
       take.id = (await r.json()).id;
     }
     const r = await fetch(`/api/live-takes/${take.id}/audio?seq=${take.seq}`, {
-      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: body.buffer,
+      method: "POST", headers: { ...foregroundHeader(), "Content-Type": "application/octet-stream" }, body: body.buffer,
     });
     if (!r.ok) throw new Error(`sending the take: ${r.status}`);
     take.seq++;
@@ -1272,6 +1273,9 @@ finishButton.addEventListener("click", async () => {
   finishing = true;
   audio.pause();
   const next = new URL(`/complete${location.search}`, location.origin);
+  if (!next.searchParams.has("saved") && !next.searchParams.has("file") && timeline.first.track?.file) {
+    next.searchParams.set("backing", timeline.first.track.file);
+  }
   // The key the take was played in, for /complete's analysis (which otherwise assumes C major): the start page's
   // choice in the URL, else the backing's (picked at random for "Any"), else the key found in the backing track.
   const key = sessionKey ?? timeline.first.key?.whole;
