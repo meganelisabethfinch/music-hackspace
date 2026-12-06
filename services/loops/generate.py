@@ -24,7 +24,7 @@ import numpy as np
 
 from . import checks, notes
 from .backends import ApiBackend, Backend, choose_backend
-from .prompts import INSTRUMENTS, backing_prompt, band, call_prompt
+from .prompts import INSTRUMENTS, backing_prompt, band, call_band, call_prompt
 from .types import (MAX_SECTIONS, CallPattern, Grid, Key, Loop, LoopCheck, LoopError, LoopSpec, Region,
                     default_variations)
 
@@ -114,7 +114,9 @@ def prompt_preview(data) -> dict:
     to /api/loops, and a randomly picked key is the same too)."""
     instrument, _, _, grid, artists, genres = _style_settings(data)
     for_calls = str(data.get("mode") or "").lower() == "call"
-    return {"prompt": backing_prompt(grid, instrument, artists, genres, for_calls=for_calls).prompt, "band": band(instrument, genres),
+    parts = call_band if for_calls else band
+    return {"prompt": backing_prompt(grid, instrument, artists, genres, for_calls=for_calls).prompt,
+            "band": parts(instrument, genres),
             "key": str(grid.key)}
 
 
@@ -214,12 +216,13 @@ class Calls:
     on_tempo: List[bool]  # per call: its solo take is on the target tempo
 
 
-def generate_calls(spec: LoopSpec, backend: Backend, backing: np.ndarray, prompt: str) -> Calls:
+def generate_calls(spec: LoopSpec, backend: Backend, backing: np.ndarray, prompt: str, key: Key) -> Calls:
     """The calls: one solo take of the player's instrument as long as the loop, cut into the call bars. The take plays on
     the same tempo grid as the backing but does not hear it, so a call is checked on its own: in key (not for drums),
     loud enough, cut on note boundaries (notes.cut_call: it comes in on a note and ends before one is chopped off), and
     from a take on the target tempo (the backing is made on it too, so the two stay in step).
-    A call that fails is taken from a new solo take (new seed); each call keeps its best try."""
+    A call that fails is taken from a new solo take (new seed); each call keeps its best try. `key` is the key the
+    backing plays in (lead_key), not necessarily the one asked for: the calls have to fit what they are heard over."""
     sr, n, channels = backend.sample_rate, backing.shape[1], backing.shape[0]
     calls = spec.call.calls(spec.grid)
     pitched = spec.call.instrument != "drums"
@@ -238,7 +241,7 @@ def generate_calls(spec: LoopSpec, backend: Backend, backing: np.ndarray, prompt
             cut = notes.cut_call(y, sr, calls[i].start, calls[i].end, starts)
             a, b = _samples(cut.start, sr), min(n, _samples(cut.end, sr))
             take = solo[:, a:b]
-            fit = checks.key_fit(_mono(take), sr, spec.grid.key)
+            fit = checks.key_fit(_mono(take), sr, key)
             cut_clean = cut.start_clean and cut.end_clean
             ok = (fit >= checks.MIN_KEY_FIT or not pitched) and checks.rms(_mono(take)) >= MIN_CALL_RMS \
                 and cut_clean and take_on_tempo
@@ -261,6 +264,12 @@ def on_tempo(y: np.ndarray, sr: int, target: float) -> bool:
     """True if the audio's tempo is within TEMPO_ACCEPT of the target (or there is no beat to measure)."""
     bpm = checks.detect_bpm(_mono(y), sr, target, TEMPO_SEARCH)
     return bpm is None or abs(bpm - target) / target <= TEMPO_ACCEPT
+
+
+def lead_key(spec: LoopSpec, backing: "checks.KeyCheck") -> Key:
+    """The key the calls are made in: the one asked for if the backing plays in it (or its relative, the same notes),
+    else the key the backing was found in. A lead in the asked-for key over a backing in another key clashes."""
+    return spec.grid.key if backing.matches else backing.found
 
 
 def generate_backing(spec: LoopSpec, backend: Backend) -> Tuple[np.ndarray, "checks.KeyCheck", bool, int]:
@@ -303,11 +312,12 @@ def _warnings_for(check: LoopCheck, spec: LoopSpec) -> List[str]:
         out.append(f"Tempo check: found {check.bpm_found} BPM, asked for {spec.grid.bpm:g} "
                    f"(after {check.backing_attempts} tries).")
     if check.key_ok is False:
+        lead = f"; the lead was made in {check.lead_key} to match it" if check.lead_key else ""
         out.append(f"Key check: backing sounds like {check.key_found}, asked for {spec.grid.key} "
-                   f"(after {check.backing_attempts} tries).")
+                   f"(after {check.backing_attempts} tries){lead}.")
     if check.calls_in_key is False:
         out.append(f"Key check: some calls are still off key after {check.call_attempts} tries "
-                   f"(key fits {check.call_key_fits}).")
+                   f"(key fits {check.call_key_fits} to {check.lead_key}).")
     if check.calls_on_tempo is False:
         out.append(f"Some calls come from a take that is not on {spec.grid.bpm:g} BPM after {check.call_attempts} tries, "
                    f"so they may drift against the backing.")
@@ -351,8 +361,9 @@ def _render_part(spec: LoopSpec, backend: Backend, timings: dict, prompts: dict)
     calls_made: Optional[Calls] = None
     if spec.call:
         t = time.perf_counter()
-        prompts["call"] = call_prompt(spec.call, spec.grid, spec.style.genres)
-        calls_made = generate_calls(spec, backend, backing, prompts["call"])
+        key = lead_key(spec, backing_key)  # the backing may have come out in another key than the one asked for
+        prompts["call"] = call_prompt(spec.call, replace(spec.grid, key=key), spec.style.genres)
+        calls_made = generate_calls(spec, backend, backing, prompts["call"], key)
         call = calls_made.layer
         heard = backing + call  # the backing is untouched in every bar; the calls are added over it
         _time(timings, "call", t)
@@ -362,8 +373,9 @@ def _render_part(spec: LoopSpec, backend: Backend, timings: dict, prompts: dict)
     check.backing_attempts, check.tail_ok = backing_attempts, tail_ok
     if spec.call:
         check.call_key_fits, check.call_attempts = calls_made.fits, calls_made.attempts
-        check.calls_in_key = (all(f >= checks.MIN_KEY_FIT for f in calls_made.fits)
-                              if spec.call.instrument != "drums" else None)
+        if spec.call.instrument != "drums":  # drums have no key
+            check.lead_key = str(key)
+            check.calls_in_key = all(f >= checks.MIN_KEY_FIT for f in calls_made.fits)
         check.calls_clean, check.calls_on_tempo = all(calls_made.clean), all(calls_made.on_tempo)
     _time(timings, "checks", t)
     return _Part(backing, heard, call, check)

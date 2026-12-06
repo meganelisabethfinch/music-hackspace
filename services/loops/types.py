@@ -165,6 +165,7 @@ class LoopCheck:
     key_ok: Optional[bool] = None
     key_fit: Optional[float] = None  # backing: share of pitch energy on the key's scale notes
     backing_attempts: Optional[int] = None
+    lead_key: Optional[str] = None  # the key the calls were made in and checked against: the backing's (None for drums)
     call_key_fits: Optional[List[float]] = None  # one per call variation, after retries
     calls_in_key: Optional[bool] = None  # None for drums (no key)
     calls_on_tempo: Optional[bool] = None  # every call's solo take is on the target tempo
