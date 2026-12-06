@@ -137,12 +137,33 @@ def local_model():
 _preloading = False
 
 
+def local_model_installed() -> bool:
+    """Whether stable-audio-3 is here to load: STABLE_AUDIO_PATH names a checkout, or the package is installed.
+    Checked without importing it."""
+    import importlib.util
+
+    repo = os.getenv("STABLE_AUDIO_PATH")
+    if repo and Path(repo).expanduser().joinpath("stable_audio_3").is_dir():
+        return True
+    try:
+        return importlib.util.find_spec("stable_audio_3") is not None
+    except (ImportError, ValueError):
+        return False
+
+
+def uses_local_model() -> bool:
+    """Whether generation will use the local model: STABLE_AUDIO_BACKEND=local, or auto (the default for loops) with
+    the local model installed. With api, or auto without it, generation uses the Stability API."""
+    backend = os.getenv("STABLE_AUDIO_BACKEND", "auto").lower()
+    return backend == "local" or (backend == "auto" and local_model_installed())
+
+
 def preload_local_model() -> None:
     """Start loading the local model in the background, once: the start page calls this, so the model is loaded (or
-    on its way) by the time the session asks for a loop. Nothing when STABLE_AUDIO_BACKEND=api. A failure is logged
-    and left for the generation to report (the next visit to the start page tries again)."""
+    on its way) by the time the session asks for a loop. Nothing when the API is used (uses_local_model). A failure
+    is logged and left for the generation to report (the next visit to the start page tries again)."""
     global _preloading
-    if _preloading or _local_model is not None or os.getenv("STABLE_AUDIO_BACKEND", "auto").lower() == "api":
+    if _preloading or _local_model is not None or not uses_local_model():
         return
     _preloading = True
 

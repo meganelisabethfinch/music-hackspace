@@ -79,7 +79,10 @@ def index():
 
 @app.route("/start")
 def start():
-    stable_audio.preload_local_model()  # in the background: ready, or nearly, by the time the session needs it
+    try:  # in the background, and only if the local model is used: ready, or nearly, when the session needs it
+        stable_audio.preload_local_model()
+    except Exception:  # never in the way of the start page
+        app.logger.exception("could not start preloading the local model")
     return render_template("start.html")
 
 
