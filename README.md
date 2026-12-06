@@ -139,21 +139,28 @@ Tracks are saved in `audio/` (git-ignored). `duration` is capped to what the bac
 One seamless backing loop from the start page's settings (the same fields as `sessionParams()` in `start-page/src/lib/jam.ts`). With more than one **section**, the loop is made of several **sections**, each a different steady groove, joined by inpainted transitions (see below). In call mode the loop also has **calls**: the player's own instrument plays a phrase, then the band plays on alone for the same length while the player answers. Several different calls take turns, then the loop repeats.
 
 ```json
-{"prompt": "<buildPrompt() text, optional>", "instrument": "guitar", "artists": "Ed Sheeran", "genres": "Pop",
+{"instrument": "guitar", "artists": "Ed Sheeran", "genres": "Pop",
  "key": "E major", "tempo": 100, "mode": "call", "bars": 2, "sections": 2, "section_bars": 16, "seed": 7,
  "backend": "auto"}
 ```
 
 - `mode`: `play` (8-bar backing only) or `call`. `bars` (call mode): trading 1, 2 or 4 bars, default 2.
-- Loop length in call mode = 2 × `bars` × variations (1s → 4 calls, 2s → 2, 4s → 2), so at least 8 bars.
-- `sections` (1–4) of `section_bars` bars each (rounded up to whole loops: in call mode, whole call-and-response
-  cycles); the whole track then repeats. The start page lets the player set any two of tempo, length and sections and
+- Loop length in call mode = 2 × `bars` × variations (1s → 4 calls, 2s → 2, 4s → 2), fewer calls if a section is
+  shorter: 4-bar trading in an 8-bar section is one exchange (4 bars call, 4 bars you), so one call.
+- `sections` (1–4) of `section_bars` bars each (rounded up to whole loops: in call mode, whole exchanges of
+  call and reply); the whole track then repeats. The start page lets the player set any two of tempo, length and sections and
   works out the third (length = sections × section bars × 4 beats × 60 / tempo), so it always sends a tempo.
   Older links' `transitions` (a new section every N bars) and `length` (minutes) still work.
 - `key` is optional: without it a key is picked at random from the seed (the same seed, the same key) and added to
   the prompt; the calls and the checks use it too. The tempo is always in the prompt (added if missing).
-- The prompt's "moving through distinct sections" clause is replaced with "one steady groove throughout": each
-  section is one steady groove, and the change comes from the sections. Without a prompt one is built from genres, artist tags, key and tempo.
+- The prompt is written by the server from these settings, in one place: `backing_prompt` in
+  `services/loops/prompts.py` (the band each genre brings, the soloist, artist tags, "one steady groove throughout",
+  "no lead melody, no lead <instrument>", tempo, key). The start page shows it beforehand via `POST /api/prompt`
+  (same fields; returns `prompt`, `band` and `key`) and sends a `seed`, so a randomly picked key is the same one.
+  Live sections are written the same way. A `prompt` field still overrides it (made loop-safe), for testing.
+- A live transition is inpainted with the new section's own prompt, like the transitions between a track's
+  sections; if the new section brings something new (genres, else band parts, else artist tags), "one steady groove
+  throughout" becomes "smooth gradual transition, bringing in <it> early", with stronger guidance, only there.
 - 400 for bad input (key, tempo outside 40–240, bars not 1/2/4, loop over 110 s); 502 if generation fails.
 - Files are written to `audio/loops/<id>/` (gitignored).
 

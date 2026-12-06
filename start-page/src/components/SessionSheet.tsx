@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { AnimatePresence, motion } from "motion/react";
-import { band, buildPrompt, exchangesNote, formatLength, plan, sectionsNote, startStatus, tradingSummary, type JamState } from "../lib/jam";
+import { exchangesNote, formatLength, plan, sectionsNote, startStatus, tradingSummary, type JamState } from "../lib/jam";
+import { usePrompt } from "../lib/usePrompt";
 import { LitButton } from "./LitButton";
 
 function Row({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
@@ -38,6 +39,7 @@ export function SessionSheet({ state, onStart }: { state: JamState; onStart: () 
   const { disabled, hint } = startStatus(state);
   const call = state.sessionMode === "call";
   const p = plan(state);
+  const { preview, failed } = usePrompt(state);
   return (
     <aside aria-label="Session sheet" className="sticky top-6 flex max-h-[calc(100vh-3rem)] flex-col rounded-panel border border-line bg-panel shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
       <div className="min-h-0 flex-1 overflow-y-auto px-5 pt-5">
@@ -58,7 +60,7 @@ export function SessionSheet({ state, onStart }: { state: JamState; onStart: () 
               </motion.div>
             )}
           </AnimatePresence>
-          <Row label="Band"><Lines items={band(state)} empty="" /></Row>
+          <Row label="Band"><Lines items={preview?.band ?? []} empty="" /></Row>
           <Row label="Genres"><Lines items={state.genres} empty="None chosen" /></Row>
           <Row label="Key" note="Checked after generating. Followed in about 6 of 10 tests.">
             <span className="font-mono">{state.root ? `${state.root} ${state.mode}` : "Any (picked at random)"}</span>
@@ -72,7 +74,7 @@ export function SessionSheet({ state, onStart }: { state: JamState; onStart: () 
         </dl>
         <details className="group border-t border-line py-3">
           <summary className="inline-flex h-9 cursor-pointer items-center rounded-control border border-line bg-panel-2 px-3.5 text-sm font-medium text-ink hover:border-line-strong">See the prompt</summary>
-          <pre className="mt-3 max-h-44 overflow-y-auto whitespace-pre-wrap break-words rounded-control border border-line bg-bg p-3 font-mono text-[12.5px] leading-relaxed text-ink">{buildPrompt(state)}</pre>
+          <pre className="mt-3 max-h-44 overflow-y-auto whitespace-pre-wrap break-words rounded-control border border-line bg-bg p-3 font-mono text-[12.5px] leading-relaxed text-ink">{preview?.prompt ?? (failed ? "The prompt couldn't be loaded." : "…")}</pre>
         </details>
       </div>
       <div className="shrink-0 border-t border-line px-5 py-4">

@@ -527,14 +527,14 @@ function arm(d) {
   fetch(d.loop.waveformUrl).then(r => r.json()).then(w => { next.waveform = w; });
   loadHarmony(d.loop, next).then(() => analysis.beats && loadBeats(d.loop, next));
   nextUp = { phase: "armed", transition: tr, loop: d.loop, old, run, next };
-  const warn = tr.warnings.length ? ` ⚠ ${tr.warnings.join(" ")}` : "";
+  if (tr.warnings.length) console.info("Transition checks:", tr.warnings.join(" "));  // for debugging, not shown
   if (now) {
-    nextStatus.textContent = `Ready: Section ${letter} comes in this time round.${warn}`;
+    nextStatus.textContent = `Ready: Section ${letter} comes in this time round.`;
     playClip(audio.currentTime);
   } else {  // already in (or past) the old last transition: switch at the end of this pass
     audio.loop = false;
     playhead.limit = origin - 0.05;  // no seeking past this pass in the old track
-    nextStatus.textContent = `Ready: Section ${letter} comes in next time round.${warn}`;
+    nextStatus.textContent = `Ready: Section ${letter} comes in next time round.`;
   }
 }
 

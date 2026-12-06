@@ -157,13 +157,14 @@ def test_contract_start_page_key_and_list_formats():
 
     src = jam_ts()
     params = ts_block(src, "export function sessionParams")
-    assert re.search(r"key:\s*`\$\{s\.root\} \$\{s\.mode\}`", params), \
+    # sent only when a key is chosen (then /api/analyse is given it; otherwise it finds one)
+    assert re.search(r"""(key:\s*|params\.set\("key",\s*)`\$\{s\.root\} \$\{s\.mode\}`""", params), \
         "the start page no longer sends key as `<root> <mode>`: update parse_key and the /api/analyse route"
     for field in ("artists", "genres"):
         assert re.search(rf'{field}:\s*(s\.{field}\.join\(","\)|JSON\.stringify\(s\.{field}\))', params), \
             f"the start page no longer sends {field} comma-separated or as JSON: update _list_field in app.py"
     for field in ("instrument", "tempo"):
-        assert re.search(rf"\b{field}:", params), f"the start page no longer sends {field}"
+        assert re.search(rf"""(\b{field}:|params\.set\("{field}")""", params), f"the start page no longer sends {field}"
     roots = re.findall(r'"([^"]+)"', src[src.index("export const ROOTS") :].split("\n", 1)[0])
     modes = re.findall(r'"([^"]+)"', src[src.index("export type Mode") :].split("\n", 1)[0])
     assert roots and modes

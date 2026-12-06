@@ -1,14 +1,14 @@
 import type { ReactNode } from "react";
 import {
   LENGTHS, MAX_SECTIONS, ROOTS, SECTION_BARS, TEMPO_MAX, TEMPO_MIN, formatLength, lockedSetting, plan, sectionBarsUsed,
-  type JamState, type Mode, type Setting,
+  type JamState, type Mode,
 } from "../lib/jam";
 import { LitButton } from "./LitButton";
 
 const SELECT = "h-9 rounded-control border border-line bg-raised px-3 text-sm text-ink disabled:cursor-not-allowed disabled:opacity-60";
 
-function Module({ label, labelId, htmlFor, readout, note, children }: {
-  label: string; labelId?: string; htmlFor?: string; readout: string; note?: string; children: ReactNode;
+function Module({ label, labelId, htmlFor, readout, children }: {
+  label: string; labelId?: string; htmlFor?: string; readout: string; children: ReactNode;
 }) {
   return (
     <div className="rounded-panel border border-line bg-panel p-3 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
@@ -19,7 +19,6 @@ function Module({ label, labelId, htmlFor, readout, note, children }: {
         <span className="font-mono text-xl text-ink">{readout}</span>
       </div>
       {children}
-      {note && <p className="mt-1.5 text-xs text-muted">{note}</p>}
     </div>
   );
 }
@@ -32,23 +31,15 @@ type SettingsAction =
   | { type: "sectionBars"; value: number }
   | { type: "tempo"; value: number | null };
 
-const OTHERS: Record<Setting, string> = {
-  tempo: "the length and sections", length: "the tempo and sections", sections: "the tempo and length",
-};
-
 export function Settings({ state, dispatch }: { state: JamState; dispatch: (a: SettingsAction) => void }) {
   const p = plan(state);
   const locked = lockedSetting(state);
-  // Under each of tempo, length and sections: where its value comes from when it isn't set.
-  const note = (k: Setting, auto: string) =>
-    locked === k ? `Set by ${OTHERS[k]}. Set one of those to Auto to change it.` : state[k] === null ? auto : undefined;
   const fill = ((Math.min(TEMPO_MAX, Math.max(TEMPO_MIN, p.tempo)) - TEMPO_MIN) / (TEMPO_MAX - TEMPO_MIN)) * 100;
   const tempoAuto = state.tempo === null;
   const unit = sectionBarsUsed(state);
   return (
     <div className="grid grid-cols-2 gap-3 border-t border-line pt-3">
-      <Module label="Key signature" labelId="key-l" readout={state.root ? `${state.root} ${state.mode}` : "Any"}
-        note={state.root ? undefined : "Any key: one is picked at random for the band (and the calls)."}>
+      <Module label="Key signature" labelId="key-l" readout={state.root ? `${state.root} ${state.mode}` : "Any"}>
         <div role="group" aria-labelledby="key-l" className="flex items-center gap-2">
           <select id="key-root" aria-label="Key root" value={state.root ?? ""}
             onChange={e => dispatch({ type: "root", value: e.target.value || null })} className={`${SELECT} w-24`}>
@@ -72,8 +63,7 @@ export function Settings({ state, dispatch }: { state: JamState; dispatch: (a: S
         </div>
       </Module>
 
-      <Module label="Tempo" htmlFor="tempo" readout={`${p.tempo} BPM`}
-        note={note("tempo", p.derived.includes("tempo") && state.length !== null ? "Auto: fits the length." : "Auto: 100 BPM.")}>
+      <Module label="Tempo" htmlFor="tempo" readout={`${p.tempo} BPM`}>
         <div className="flex items-center gap-3">
           <LitButton
             lit={tempoAuto}
@@ -98,8 +88,7 @@ export function Settings({ state, dispatch }: { state: JamState; dispatch: (a: S
         </div>
       </Module>
 
-      <Module label="Length" htmlFor="length" readout={formatLength(p.seconds)}
-        note={note("length", "Auto: whatever the tempo and sections make.")}>
+      <Module label="Length" htmlFor="length" readout={formatLength(p.seconds)}>
         <select id="length" value={state.length ?? ""} disabled={locked === "length"}
           onChange={e => dispatch({ type: "length", value: e.target.value ? +e.target.value : null })} className={`${SELECT} w-full`}>
           <option value="">Auto</option>
@@ -107,29 +96,27 @@ export function Settings({ state, dispatch }: { state: JamState; dispatch: (a: S
         </select>
       </Module>
 
-      <Module label="Sections" htmlFor="sections" readout={String(p.sections)}
-        note={note("sections", state.length !== null ? "Auto: as many as fit the length." : "Auto: one.")}>
+      <Module label="Sections" htmlFor="sections" readout={String(p.sections)}>
         <select id="sections" value={state.sections ?? ""} disabled={locked === "sections"}
           onChange={e => dispatch({ type: "sections", value: e.target.value ? +e.target.value : null })} className={`${SELECT} w-full`}>
           <option value="">Auto</option>
           {Array.from({ length: MAX_SECTIONS }, (_, i) => i + 1).map(n =>
-            <option key={n} value={n}>{n === 1 ? "1 (one steady groove)" : `${n} sections`}</option>)}
+            <option key={n} value={n}>{n}</option>)}
         </select>
       </Module>
 
-      <Module label="Section length" htmlFor="section-bars" readout={`${unit} bars`}
-        note={unit !== state.sectionBars ? `Rounded up to whole call-and-response cycles (${unit} bars).` : undefined}>
+      <Module label="Section length" htmlFor="section-bars" readout={`${unit} bars`}>
         <select id="section-bars" value={state.sectionBars}
           onChange={e => dispatch({ type: "sectionBars", value: +e.target.value })} className={`${SELECT} w-full`}>
           {SECTION_BARS.map(b => <option key={b} value={b}>{`${b} bars`}</option>)}
         </select>
       </Module>
 
-      <div className="flex items-center rounded-panel border border-line bg-panel p-3 text-sm">
-        <p className={`m-0 ${p.error ? "text-accent" : "text-muted"}`} role="status">
-          {p.error || "Any two of tempo, length and sections decide the third."}
-        </p>
-      </div>
+      {p.error && (  // only when START is off because of it
+        <div className="flex items-center rounded-panel border border-line bg-panel p-3 text-sm">
+          <p className="m-0 text-accent" role="status">{p.error}</p>
+        </div>
+      )}
     </div>
   );
 }

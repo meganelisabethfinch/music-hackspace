@@ -5,25 +5,25 @@ import artistTags_ from "../data/artist_tags.json";
 export const ARTISTS: Record<string, string[]> = artistTags_;
 export const FEATURED = ["Ed Sheeran", "Oasis", "Frank Sinatra"];
 
-type BandParts = { keys?: string; guitar?: string; bass?: string; drums?: string };
-export type Family = "keys" | "guitar" | "bass" | "drums";
 
-export const GENRES: Record<string, BandParts> = {
-  "Bossa Nova": { guitar: "nylon guitar comping", bass: "upright bass", drums: "light bossa percussion" },
-  "Rock": { guitar: "crunchy rhythm guitar", bass: "electric bass", drums: "driving drums" },
-  "Progressive Rock": { keys: "analog synth pads", guitar: "clean arpeggiated guitar", bass: "melodic electric bass", drums: "dynamic drums with odd-meter fills" },
-  "Latin": { keys: "piano montuno", guitar: "tres guitar", bass: "baby bass", drums: "congas and timbales" },
-  "Jazz": { keys: "comping piano chords", bass: "walking upright bass", drums: "brushed drums" },
-  "Blues": { keys: "Hammond organ comping", guitar: "shuffle rhythm guitar", bass: "electric bass", drums: "shuffle drums" },
-  "Funk": { keys: "clavinet", guitar: "muted rhythm guitar", bass: "slap bass", drums: "crisp tight drums" },
-  "Neo-soul": { keys: "Rhodes electric piano chords", bass: "deep bass", drums: "laid-back drums" },
-  "Pop": { keys: "piano chords", guitar: "acoustic guitar strumming", bass: "electric bass", drums: "pop drums" },
-  "Reggae": { keys: "organ bubble", guitar: "offbeat skank guitar", bass: "deep bass", drums: "one drop drums" },
-  "Hip hop": { keys: "dusty Rhodes chords", bass: "deep sub bass", drums: "boom bap drums" },
-  "Electronic": { keys: "analog synth pads and arpeggios", bass: "synth bass", drums: "four-on-the-floor electronic drums" },
-  "Soul": { keys: "Hammond organ", guitar: "clean rhythm guitar", bass: "warm electric bass", drums: "tight pocket drums" },
-  "Metal": { guitar: "heavy distorted rhythm guitar", bass: "distorted electric bass", drums: "double kick drums" },
-};
+// The genres offered. What each brings to the band is in services/loops/prompts.py (GENRE_BANDS), with the rest of
+// the prompt: the server writes every prompt (POST /api/prompt shows it here).
+export const GENRES: string[] = [
+  "Bossa Nova",
+  "Rock",
+  "Progressive Rock",
+  "Latin",
+  "Jazz",
+  "Blues",
+  "Funk",
+  "Neo-soul",
+  "Pop",
+  "Reggae",
+  "Hip hop",
+  "Electronic",
+  "Soul",
+  "Metal",
+];
 export const FEATURED_GENRES = ["Bossa Nova", "Rock", "Progressive Rock", "Latin"];
 
 // Artist tag keyword -> genre weight. Order = tie-break priority (earlier wins a tie). A single matching tag is enough
@@ -67,13 +67,12 @@ export function suggestGenre(artist: string, tags?: string[]): string | null {
   return suggestGenreFromTags(tags ?? ARTISTS[artist] ?? []);
 }
 
-export const DEFAULT_BAND: BandParts = { keys: "piano chords", bass: "electric bass", drums: "drums" };
-export const INSTRUMENTS: Record<string, { family?: Family; kw: string }> = {
-  Guitar: { family: "guitar", kw: "guitar" }, Piano: { family: "keys", kw: "piano" }, Bass: { family: "bass", kw: "bass" },
-  Drums: { family: "drums", kw: "drum" }, Saxophone: { kw: "sax" }, Trumpet: { kw: "trumpet" }, Voice: { kw: "vocal" },
-  Violin: { kw: "violin" }, Flute: { kw: "flute" },
+
+// kw: a tag containing it names the player's instrument, so the server leaves it out of the prompt (shown struck out).
+export const INSTRUMENTS: Record<string, { kw: string }> = {
+  Guitar: { kw: "guitar" }, Piano: { kw: "piano" }, Bass: { kw: "bass" }, Drums: { kw: "drum" }, Saxophone: { kw: "sax" },
+  Trumpet: { kw: "trumpet" }, Voice: { kw: "vocal" }, Violin: { kw: "violin" }, Flute: { kw: "flute" },
 };
-const FAMILIES: Family[] = ["keys", "guitar", "bass", "drums"];
 export const ROOTS = ["C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
 const MAX_TAGS = 10;
 
@@ -90,10 +89,12 @@ export const TRADING: { bars: Bars; label: string; description: string }[] = [
 export const DEFAULT_BARS: Bars = 2;
 export const tradingOption = (bars: Bars) => TRADING.find(t => t.bars === bars)!;
 
-// The one-line explainer for the selected trading option, e.g.
-// "2 bars each way at 100 BPM. Learning. Long enough to hear a phrase and answer it."
+// The one-line explainer for the selected trading option, e.g. "The machine plays 2 bars, then you answer with the
+// next 2. Learning. Long enough to hear a phrase and answer it." (No tempo: the generated loop decides it.)
 export function tradingNote(s: JamState): string {
-  return `${tradingSummary(s)} at ${plan(s).tempo} BPM. ${tradingOption(s.bars).description}`;
+  const n = tradingOption(s.bars).label;
+  const next = s.bars === 1 ? "the next one" : `the next ${s.bars}`;
+  return `The machine plays ${n}, then you answer with ${next}. ${tradingOption(s.bars).description}`;
 }
 
 // Session sheet text, e.g. "2 bars each way".
@@ -125,12 +126,15 @@ export interface JamState {
   tempo: number | null;
   length: number | null;    // minutes: one pass through all the sections (the session then loops)
   sections: number | null;  // 1..MAX_SECTIONS, each generated separately and joined by inpainted transitions
-  sectionBars: number;      // bars per section (in call mode, rounded up to whole call-and-response cycles)
+  sectionBars: number;      // bars per section (in call mode, whole exchanges: a call and your reply)
+  // Sent with the settings, so the prompt shown here (and a key picked at random) is the one the loop is made from.
+  seed: number;
 }
 
 export const initialState: JamState = {
   instrument: null, artists: [], genres: [], autoGenres: {}, shownArtists: [...FEATURED], extraTags: {}, genresExpanded: false,
-  root: null, mode: "major", sessionMode: "play", bars: DEFAULT_BARS, tempo: null, length: null, sections: 2, sectionBars: 16,
+  root: null, mode: "major", sessionMode: "play", bars: DEFAULT_BARS, tempo: null, length: null, sections: 1, sectionBars: 8,
+  seed: Math.floor(Math.random() * 2 ** 31),
 };
 
 // ---- tempo, length and sections ----
@@ -141,10 +145,10 @@ export const SECTION_BARS = [8, 16, 32];
 export const LENGTHS = [0.5, 1, 1.5, 2, 3, 4, 5, 6];  // minutes
 export type Setting = "tempo" | "length" | "sections";
 
-// The unit the server generates: an 8-bar loop, or one call-and-response cycle (call + reply, for each of the call
-// variations: services/loops/types.py default_variations).
+// The unit a section is made of: an 8-bar loop, or in call mode one exchange (the call, then your reply: 4-bar
+// trading is 8 bars). The server plays as many different calls as fit the section (services/loops/generate.py).
 export function loopBars(s: JamState): number {
-  return s.sessionMode === "call" ? 2 * s.bars * Math.max(2, Math.ceil(8 / (2 * s.bars))) : 8;
+  return s.sessionMode === "call" ? 2 * s.bars : 8;
 }
 export function sectionBarsUsed(s: JamState): number {
   const unit = loopBars(s);
@@ -251,37 +255,7 @@ export function artistTags(s: JamState): { kept: string[]; removed: string[] } {
   return { kept: kept.slice(0, MAX_TAGS), removed };
 }
 
-export function band(s: JamState): string[] {
-  const fam = s.instrument ? INSTRUMENTS[s.instrument].family ?? null : null;
-  const sources = s.genres.length ? s.genres.map(g => GENRES[g]) : [DEFAULT_BAND];
-  const parts: Partial<Record<Family, string>> = {};
-  for (const f of FAMILIES) {
-    if (f === fam) continue;
-    for (const src of sources) if (src[f]) { parts[f] = src[f]; break; }
-  }
-  if (!parts.keys && !parts.guitar) {
-    parts[fam === "keys" ? "guitar" : "keys"] = fam === "keys" ? "rhythm guitar comping" : "electric piano comping";
-  }
-  return FAMILIES.filter(f => parts[f]).map(f => parts[f] as string);
-}
 
-export function buildPrompt(s: JamState): string {
-  const g = s.genres;
-  const desc = g.length ? `a ${joinAnd(g.map(x => x.toLowerCase()))} backing track` : "a backing track";
-  const parts = ["TrackType: Music"];
-  if (g.length) parts.push(`Genre: ${g.join(", ")}`);
-  parts.push(`${desc} for a soloist to improvise over`, joinAnd(band(s)));
-  const tags = artistTags(s).kept;
-  if (tags.length) parts.push(tags.join(", "));
-  // Sections (Transitions) are not asked of the model: each is generated separately as its own steady groove, and
-  // the sections are joined by inpainting (services/loops/generate.py).
-  parts.push("one steady groove throughout");
-  // The tempo always (set, or worked out from length and sections), so the loop the model makes is the one we cut.
-  // The key only if chosen: otherwise the server picks one at random and adds it (services/loops/prompts.py).
-  parts.push("no lead melody", `${plan(s).tempo} BPM`);
-  if (s.root) parts.push(`${s.root} ${s.mode}`);
-  return parts.join(", ");
-}
 
 export function sectionsNote(s: JamState): string {
   const p = plan(s), bars = sectionBarsUsed(s);
@@ -309,7 +283,7 @@ export function startStatus(s: JamState): { disabled: boolean; hint: string } {
 }
 
 export function shownGenres(s: JamState): string[] {
-  return s.genresExpanded ? Object.keys(GENRES) : [...new Set([...FEATURED_GENRES, ...s.genres])];
+  return s.genresExpanded ? GENRES : [...new Set([...FEATURED_GENRES, ...s.genres])];
 }
 
 export function genreAutoText(s: JamState): string {
@@ -356,11 +330,10 @@ export function curatedNotShown(s: JamState): string[] {
 // page's (sax, not Saxophone). The tempo, sections and section bars are the plan's (whatever was set or worked out);
 // duration is one pass in seconds. key is left out when any key will do (the server picks one). mode is always
 // sent; bars only in call mode (the call is always played by the player's own instrument). The prompt is the same in
-// both modes.
+// both modes. There is no prompt: the server writes it from these settings (promptSettings shows it beforehand).
 export function sessionParams(s: JamState): URLSearchParams {
   const p = plan(s);
   const params = new URLSearchParams({
-    prompt: buildPrompt(s),
     duration: String(Math.round(p.seconds)),
     instrument: INSTRUMENT_IDS[s.instrument ?? ""] ?? "",
     artists: s.artists.join(","),
@@ -372,7 +345,14 @@ export function sessionParams(s: JamState): URLSearchParams {
   params.set("section_bars", String(sectionBarsUsed(s)));
   params.set("mode", s.sessionMode);
   if (s.sessionMode === "call") params.set("bars", String(s.bars));
+  params.set("seed", String(s.seed));
   return params;
+}
+
+// What POST /api/prompt needs to write the prompt and band the session sheet shows: the same as sessionParams.
+export function promptSettings(s: JamState): Record<string, string> {
+  return Object.fromEntries(["instrument", "artists", "genres", "key", "tempo", "seed"]
+    .map(k => [k, sessionParams(s).get(k) ?? ""]));
 }
 
 export type Action =
