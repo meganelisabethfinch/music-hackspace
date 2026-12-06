@@ -27,17 +27,37 @@ LABELS = {
 _model = _proc = _text = None
 
 
+def _audio_kwarg() -> str:
+    """The processor's audio argument: "audios" in transformers 4, "audio" in 5."""
+    import transformers
+
+    return "audio" if int(transformers.__version__.split(".")[0]) >= 5 else "audios"
+
+
+def _features(out):
+    """transformers 4 returns the embeddings; 5 returns an output object with them in pooler_output."""
+    return out if hasattr(out, "norm") else out.pooler_output
+
+
 def _load():
     global _model, _proc, _text
     if _model is None:
         import torch
         from transformers import ClapModel, ClapProcessor
 
-        _model = ClapModel.from_pretrained(MODEL).eval()
-        _proc = ClapProcessor.from_pretrained(MODEL)
+        # From the cache only: the app never downloads it (bash scripts/download_clap_model.sh, beforehand).
+        try:
+            _model = ClapModel.from_pretrained(MODEL, local_files_only=True).eval()
+            _proc = ClapProcessor.from_pretrained(MODEL, local_files_only=True)
+        except OSError as e:
+            from .matching import DataMissing  # /api/analyse answers 503 with this message
+
+            raise DataMissing(f"the CLAP model {MODEL} isn't cached: run bash scripts/download_clap_model.sh "
+                              "before starting the app") from e
         labels = [l for v in LABELS.values() for l in v]
         with torch.no_grad():
-            t = _model.get_text_features(**_proc(text=[f"{l} music" for l in labels], return_tensors="pt", padding=True))
+            t = _features(_model.get_text_features(**_proc(text=[f"{l} music" for l in labels], return_tensors="pt",
+                                                           padding=True)))
         _text = (labels, (t / t.norm(dim=-1, keepdim=True)).numpy())
     return _model, _proc, _text
 
@@ -55,8 +75,8 @@ def scores(audio_path: str) -> dict[str, float]:
     y, _ = librosa.load(audio_path, sr=48000)
     starts = np.linspace(0, max(len(y) - WINDOW, 0), max(1, int(np.ceil(len(y) / WINDOW)))).astype(int)
     with torch.no_grad():
-        a = model.get_audio_features(**proc(audios=[y[s : s + WINDOW] for s in starts], sampling_rate=48000,
-                                            return_tensors="pt"))
+        windows = {_audio_kwarg(): [y[s : s + WINDOW] for s in starts]}
+        a = _features(model.get_audio_features(**proc(**windows, sampling_rate=48000, return_tensors="pt")))
     a = (a / a.norm(dim=-1, keepdim=True)).mean(0).numpy()
     a /= np.linalg.norm(a)
     return dict(zip(labels, (T @ a).tolist()))

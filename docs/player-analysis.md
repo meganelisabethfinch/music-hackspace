@@ -17,18 +17,22 @@ This feature only recommends. It does not generate audio.
 
 ## Setup
 
-The analysis has its own dependencies, so the rest of the app runs without them.
+Its packages are in `requirements.txt` (the rest of the app still runs if they fail to install). The data and the
+model are fetched once, before starting the app:
 
 ```bash
-pip install -r requirements-analysis.txt   # torch, Basic Pitch, CLAP (transformers), librosa, ...
-bash scripts/setup_analysis_data.sh        # WASABI data (~350 MB) into wasabi/, CLAP model into the HF cache
-pytest tests/test_analysis.py              # 19 tests, ~20 s
+python -m pip install -r requirements.txt  # includes torch, Basic Pitch, transformers (CLAP), sentence-transformers
+bash scripts/setup_analysis_data.sh        # WASABI data (~350 MB) into wasabi/ (skipped if already there)
+bash scripts/download_clap_model.sh        # CLAP model (~600 MB) into the Hugging Face cache
+pytest tests/test_analysis.py
 ```
 
 - `tests/test_analysis.py` includes contract tests that read the start page's source (`start-page/src/lib/jam.ts`):
   if it changes what it sends (instrument ids, the `key` format, the genre list), they fail with what to update here.
-- `wasabi/` is git-ignored. Set `WASABI_DIR` to keep the data somewhere else.
-- The setup script caches the CLAP model, so the app still works with `HF_HUB_OFFLINE=1` from `.env.example`.
+- `wasabi/` is git-ignored. Set `WASABI_DIR` to keep the data somewhere else, and `WSIM_DIR` if wsim-tools is in its
+  own folder. The similarity graphs can be `WasabiDataset/similarity` or the `wasabi-similarity-graphs-v1.0` release.
+- The app never downloads the CLAP model: it loads it from the cache only (and `/api/analyse` answers `503` saying
+  to run `scripts/download_clap_model.sh` if it isn't there).
 - Tested with Python 3.10 (the team's conda env) on an Apple Silicon Mac.
 
 Without the extra dependencies or data, `/api/analyse` answers `503` with the setup command to run.

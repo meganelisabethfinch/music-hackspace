@@ -178,7 +178,8 @@ def test_contract_start_page_key_and_list_formats():
 def test_contract_start_page_genres_have_a_foil():
     from services.improv.matching import graph_genre
 
-    genres = top_level_keys(ts_block(jam_ts(), "export const GENRES"))
+    block = jam_ts()[jam_ts().index("export const GENRES"):]
+    genres = re.findall(r'^\s+"([^"]+)",$', block[:block.index("];")], re.M)  # a list of names
     assert len(genres) >= 5, genres
     missing = [g for g in genres if not graph_genre({g.lower(): 1.0})]
     assert not missing, f"start page genres with no Foil genre in WASABI: {missing} (see matching.graph_genre)"
