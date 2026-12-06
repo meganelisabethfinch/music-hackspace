@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 import re
@@ -98,6 +99,16 @@ NEXT_SECTION = {
 }
 
 
+def preload_analysis() -> None:
+    """Start loading the player-analysis models in the background (once), so /complete's analysis is quick. Skipped
+    when the analysis dependencies are not installed."""
+    if importlib.util.find_spec("basic_pitch") is None:  # requirements-analysis.txt not installed
+        return
+    from services import improv
+
+    improv.start_warm_up()
+
+
 def track_info(filename: str) -> dict:
     """What the session page needs to play a backing track in audio/, and start its analysis."""
     path = audio_path(filename)
@@ -120,6 +131,7 @@ def session_page():
     - ?prompt=...&duration=... without a mode: the page asks /api/generate for one full-length track.
     """
     args = request.args
+    preload_analysis()  # ready by the time the player presses Finish
     instrument = args.get("instrument", "other").lower()
     track = saved_track_info(args["saved"]) if args.get("saved") else None
     config = {
@@ -159,6 +171,7 @@ def complete():
     """After /session: Finish brings the session's settings here, as they were in its URL (file, key, tempo,
     artists, ...). The page is a React app in start-page/ (templates/complete.html is generated); it gets this
     data as JSON. The session's results are placeholders on the page for now (start-page/src/complete/placeholder.ts)."""
+    preload_analysis()  # normally already done by /session; not if the server restarted since
     args = request.args
     instrument = args.get("instrument", "other").lower()
 
