@@ -13,17 +13,18 @@ MAX_TAGS = 10
 # Every backing prompt is written here, and only here: the start page shows the one /api/prompt returns, the first
 # loop and every live section are built from the same settings, and transitions reuse it (live.transition_prompt).
 
-# Session-page instrument id -> (who the backing is for, what it must leave out).
+# Session-page instrument id -> (who the backing is for, what it must leave out: the instrument itself, so the
+# backing has none of it at all, not just no lead part on it).
 LEAD = {
-    "guitar": ("a guitar soloist", "no lead guitar"),
-    "piano": ("a piano soloist", "no lead piano"),
-    "bass": ("a bass soloist", "no lead bass"),
-    "drums": ("a drum soloist", "no drum solo"),
-    "sax": ("a saxophone soloist", "no lead saxophone"),
-    "trumpet": ("a trumpet soloist", "no lead trumpet"),
-    "voice": ("a singer", "no lead vocal"),
-    "violin": ("a violin soloist", "no lead violin"),
-    "flute": ("a flute soloist", "no lead flute"),
+    "guitar": ("a guitar soloist", "no guitar"),
+    "piano": ("a piano soloist", "no piano"),
+    "bass": ("a bass soloist", "no bass"),
+    "drums": ("a drum soloist", "no drums"),
+    "sax": ("a saxophone soloist", "no saxophone"),
+    "trumpet": ("a trumpet soloist", "no trumpet"),
+    "voice": ("a singer", "no vocals"),
+    "violin": ("a violin soloist", "no violin"),
+    "flute": ("a flute soloist", "no flute"),
 }
 
 # The band: one part per family, from the first chosen genre that has one, leaving out the player's own family.
@@ -125,7 +126,7 @@ def _band_parts(instrument: str, genres: Iterable[str]) -> dict:
 
 
 def lead_parts(instrument: str) -> Tuple[str, list]:
-    """Who the backing is for and what it leaves out: ("a piano soloist", ["no lead melody", "no lead piano"])."""
+    """Who the backing is for and what it leaves out: ("a piano soloist", ["no lead melody", "no piano"])."""
     soloist, no_lead = LEAD.get(instrument, ("a soloist", None))
     return soloist, ["no lead melody"] + ([no_lead] if no_lead else [])
 
@@ -193,7 +194,7 @@ def backing_prompt(grid: Grid, instrument: str, artists=(), genres=(), prompt: O
                    for_calls: bool = False) -> Style:
     """The backing's prompt, from the settings: e.g. "TrackType: Music, Genre: Jazz, a jazz backing track for a piano
     soloist to improvise over, walking upright bass and brushed drums, <artist tags>, one steady groove throughout,
-    no lead melody, no lead piano, 100 BPM, Eb minor". A prompt given as text (the API's prompt field) is used
+    no lead melody, no piano, 100 BPM, Eb minor". A prompt given as text (the API's prompt field) is used
     instead, made loop-safe.
     `for_calls` (call mode: the player's instrument is added over the backing) changes two things:
     - the tempo is asked for firmly, because the calls are cut on the tempo grid. A plain "100 BPM" came out at 106.7 BPM
