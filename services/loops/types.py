@@ -80,9 +80,6 @@ class CallPattern:
     bars: int = 2
     instrument: str = "guitar"
     variations: int = 2
-    # Local backend: separate the call's lead from the inpaint with demucs, so only the lead is added over the
-    # untouched backing. Off (faster): the calls keep everything the model redrew in the call bars.
-    separate: bool = True
 
     def __post_init__(self):
         if self.bars not in TRADING_BARS:
@@ -168,9 +165,12 @@ class LoopCheck:
     key_ok: Optional[bool] = None
     key_fit: Optional[float] = None  # backing: share of pitch energy on the key's scale notes
     backing_attempts: Optional[int] = None
+    lead_key: Optional[str] = None  # the key the calls were made in and checked against: the backing's (None for drums)
     call_key_fits: Optional[List[float]] = None  # one per call variation, after retries
-    calls_in_key: Optional[bool] = None
-    call_attempts: Optional[int] = None  # passes (local) or rounds of phrases (API) used for the calls
+    calls_in_key: Optional[bool] = None  # None for drums (no key)
+    calls_on_tempo: Optional[bool] = None  # every call's solo take is on the target tempo
+    calls_clean: Optional[bool] = None  # every call comes in on a note and ends without chopping one off
+    call_attempts: Optional[int] = None  # solo takes used for the calls
     tail_ok: Optional[bool] = None  # backing's last bar isn't fading out (the model likes to write an ending)
 
     def to_json(self) -> dict:

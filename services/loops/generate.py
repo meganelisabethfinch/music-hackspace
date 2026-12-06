@@ -7,9 +7,10 @@ the next, and the last section leads back into the first, so the whole track sti
 Call mode: the player's own instrument plays a phrase, then the band plays on alone for the same length while the
 player answers. `variations` different calls take turns, then the loop (and the calls) repeat.
 
-Order: 1) the backing loop from the start page's prompt; 2) the calls made FROM that backing (local model: the
-backing goes back in and the call bars are regenerated with a lead, so the calls follow the band's chords, key and
-groove; only that lead is kept (stem-separated) and added over the original backing, which is untouched in every bar).
+Order: 1) the backing loop from the start page's prompt, without the player's instrument; 2) the calls: the player's
+instrument alone, as one solo take as long as the loop (a Stable Audio 3 `TrackType: Instrument` stem in the loop's key and
+tempo), cut into the call bars on note boundaries (notes.py) and laid over the backing, which is untouched in every bar.
+Every call is a different stretch of the one take, so the calls differ. The same on both backends: text-to-audio only.
 """
 import os
 import random
@@ -21,27 +22,27 @@ from typing import Callable, List, Optional, Sequence, Tuple
 
 import numpy as np
 
-from scripts import call_response
-
-from . import checks
+from . import checks, notes
 from .backends import ApiBackend, Backend, choose_backend
-from .prompts import INSTRUMENTS, backing_prompt, band, call_prompt
+from .prompts import INSTRUMENTS, backing_prompt, band, call_band, call_prompt
 from .types import (MAX_SECTIONS, CallPattern, Grid, Key, Loop, LoopCheck, LoopError, LoopSpec, Region,
                     default_variations)
 
 OUTPUT_DIR = Path(__file__).resolve().parents[2] / "audio" / "loops"  # served by /media
 
 BACKING_CFG = 1.0
-CALL_CFG = 3.0
-BACKING_GAIN, CALL_GAIN, PEAK = 0.6, 1.0, 0.95
-LEAD_GAIN = 1.5       # local: separated lead over the untouched backing (louder than the model plays it)
+SOLO_CFG = 1.0        # the stem prompt is followed at 1; higher values only help the base models
+PEAK = 0.95
+CALL_LEVEL = 1.2      # the calls' level over the backing's in the call bars (1 = as loud as the band)
 FADE_SECONDS = 0.02
-BPM_TOLERANCE = 0.04  # within 4% of the target counts as on tempo
+BPM_TOLERANCE = 0.04  # within 4% of the target counts as on tempo (the warning)
+TEMPO_ACCEPT = 0.02   # a backing or a solo take further from the target than this is made again: the calls are cut on the
+                      # target's bar grid, and a take that drifts from it falls out of step with the backing's beat
+TEMPO_SEARCH = 0.12   # how far from the target the tempo is looked for
 BACKING_ATTEMPTS = 3  # backing regenerated (new seed) if its key is wrong or it fades out
-CALL_ATTEMPTS = 4     # passes over the calls; each retry regenerates only the calls that failed
-MIN_CALL_RMS = 0.04   # API: a call phrase quieter than this counts as missing
-MIN_ADDED_RMS = 0.02  # local: a call bar must change the backing at least this much (the lead was added)
-KEY_FIT_SLACK = 0.1   # local: a call bar passes if its key fit is within this of the backing's in the same bars
+CALL_ATTEMPTS = 4     # solo takes tried; each new take (new seed) is used only for the calls that failed
+MIN_CALL_RMS = 0.04   # a call quieter than this counts as missing
+CALL_FADE_IN, CALL_FADE_OUT = 0.008, 0.025  # seconds, at the note-aligned cuts
 SEED_STEP = 7919      # seed offset between attempts
 TAIL_BARS = 2         # bars generated past the loop end and cut off: the model fades out near the end it was given
 PLAY_BARS = 8
@@ -112,7 +113,10 @@ def prompt_preview(data) -> dict:
     """The prompt and band the start page shows: the same text the loop will be generated from (send the same seed
     to /api/loops, and a randomly picked key is the same too)."""
     instrument, _, _, grid, artists, genres = _style_settings(data)
-    return {"prompt": backing_prompt(grid, instrument, artists, genres).prompt, "band": band(instrument, genres),
+    for_calls = str(data.get("mode") or "").lower() == "call"
+    parts = call_band if for_calls else band
+    return {"prompt": backing_prompt(grid, instrument, artists, genres, for_calls=for_calls).prompt,
+            "band": parts(instrument, genres),
             "key": str(grid.key)}
 
 
@@ -132,13 +136,12 @@ def spec_from_params(data: dict) -> LoopSpec:
             raise LoopError(f"call mode needs one of these instruments: {', '.join(INSTRUMENTS)}; got {instrument!r}")
         bars = _number(data, "bars", 2, int)
         variations = _number(data, "variations", None, int) or default_variations(bars if bars in (1, 2, 4) else 2)
-        separate = str(data.get("separation", True)).lower() not in ("false", "off", "0", "no")
         if data.get("sections") not in (None, ""):
             # As many different calls as fit a section: 4-bar trading in 8-bar sections is one exchange (4 bars
             # call, 4 bars you), so one call, not two.
             exchanges = max(1, _section_bars(data, 2 * bars) // (2 * bars))
             variations = max(v for v in range(1, variations + 1) if exchanges % v == 0)
-        call = CallPattern(bars, instrument, variations, separate)
+        call = CallPattern(bars, instrument, variations)
 
     loop_bars = call.cycle_bars if call else PLAY_BARS
     if data.get("sections") not in (None, ""):  # the start page: N sections of section_bars bars each
@@ -148,7 +151,7 @@ def spec_from_params(data: dict) -> LoopSpec:
         sections, section_bars = plan_sections(grid, loop_bars, _number(data, "transitions", 0, int),
                                                _number(data, "length", DEFAULT_LENGTH_MINUTES))
     spec = LoopSpec(
-        style=backing_prompt(grid, instrument, artists, genres, prompt),
+        style=backing_prompt(grid, instrument, artists, genres, prompt, for_calls=call is not None),
         grid=grid, instrument=instrument, call=call, bars=PLAY_BARS,
         seed=seed,
         sections=sections, section_bars=section_bars,
@@ -182,11 +185,6 @@ def _normalise(audio: np.ndarray) -> np.ndarray:
     return (audio * (PEAK / peak)).astype(np.float32) if peak > 0 else audio.astype(np.float32)
 
 
-def mix(backing: np.ndarray, call: Optional[np.ndarray]) -> np.ndarray:
-    """A separate call layer over the backing, peak-normalised (API path)."""
-    return _normalise(backing * BACKING_GAIN + (call * CALL_GAIN if call is not None else 0))
-
-
 def _mono(audio: np.ndarray) -> np.ndarray:
     return audio.mean(axis=0) if audio.ndim == 2 else audio
 
@@ -199,82 +197,85 @@ def _match_channels(audio: np.ndarray, channels: int) -> np.ndarray:
 
 # ---------- Steps ----------
 
-def _phrase_score(y: np.ndarray, sr: int, key: Key) -> Tuple[bool, float]:
-    """API phrases: (acceptable, key fit); acceptable = in key and loud enough to hear.
-    Compares so that any acceptable take beats any unacceptable one, then the higher fit wins."""
-    y = _mono(y)
-    fit = checks.key_fit(y, sr, key)
-    return fit >= checks.MIN_KEY_FIT and checks.rms(y) >= MIN_CALL_RMS, fit
+def _fade(n: int, fade_in: int, fade_out: int) -> np.ndarray:
+    env = np.ones(n, dtype=np.float32)
+    fade_in, fade_out = min(fade_in, n // 2), min(fade_out, n // 2)
+    if fade_in:
+        env[:fade_in] = np.linspace(0.0, 1.0, fade_in, dtype=np.float32)
+    if fade_out:
+        env[n - fade_out:] = np.linspace(1.0, 0.0, fade_out, dtype=np.float32)
+    return env
 
 
-def generate_calls_on_backing(spec: LoopSpec, backend: Backend, backing: np.ndarray,
-                              prompt: str) -> Tuple[np.ndarray, List[float], int]:
-    """Local: the backing with the calls in it, made by scripts/call_response.py's call_bars. The backing goes back
-    into the model, the call bars are regenerated with a lead, and only the separated lead is added over the backing.
-    Calls that are off key (compared with the scale and with the backing's own key fit in those bars) or whose lead is
-    missing (the model played another instrument, so the stem is near silent: MIN_ADDED_RMS) are
-    regenerated alone, in context, with a new seed.
-    Returns (backing with calls, key fit per call, passes used). Outside the call bars it is exactly the backing, and
-    inside them it is the backing plus the lead."""
-    sr, n = backend.sample_rate, backing.shape[1]
+@dataclass
+class Calls:
+    layer: np.ndarray    # the calls only, silent outside them, at CALL_LEVEL times the backing's level there
+    fits: List[float]    # key fit per call
+    attempts: int        # solo takes used
+    clean: List[bool]    # per call: comes in on a note and ends without chopping one off
+    on_tempo: List[bool]  # per call: its solo take is on the target tempo
+
+
+def generate_calls(spec: LoopSpec, backend: Backend, backing: np.ndarray, prompt: str, key: Key) -> Calls:
+    """The calls: one solo take of the player's instrument as long as the loop, cut into the call bars. The take plays on
+    the same tempo grid as the backing but does not hear it, so a call is checked on its own: in key (not for drums),
+    loud enough, cut on note boundaries (notes.cut_call: it comes in on a note and ends before one is chopped off), and
+    from a take on the target tempo (the backing is made on it too, so the two stay in step).
+    A call that fails is taken from a new solo take (new seed); each call keeps its best try. `key` is the key the
+    backing plays in (lead_key), not necessarily the one asked for: the calls have to fit what they are heard over."""
+    sr, n, channels = backend.sample_rate, backing.shape[1], backing.shape[0]
     calls = spec.call.calls(spec.grid)
-    spans = [(_samples(r.start, sr), min(n, _samples(r.end, sr))) for r in calls]
-    current = backing.copy()
-    # Keep only the lead, over the untouched backing. Without demucs (optional, or turned off in the site menu to
-    # save time): keep all the inpaint changed.
-    lead = call_response.demucs_lead(INSTRUMENTS[spec.call.instrument][0]) if spec.call.separate else None
+    pitched = spec.call.instrument != "drums"
+    extra = spec.grid.seconds(TAIL_BARS)  # the model writes an ending near the length it is given
     best = [(False, -1.0)] * len(calls)
+    placed: List[Optional[Tuple[int, np.ndarray]]] = [None] * len(calls)
+    clean, tempo = [False] * len(calls), [False] * len(calls)
     todo, attempt = list(range(len(calls))), 0
     while todo and attempt < CALL_ATTEMPTS:
-        out = call_response.call_bars(backend.inpaint, current, sr, [(calls[i].start, calls[i].end) for i in todo],
-                                      prompt, spec.seed + 1 + attempt * SEED_STEP, CALL_CFG, LEAD_GAIN, lead)
+        solo = _match_channels(backend.text_to_audio(prompt, spec.seconds + extra, spec.seed + 1 + attempt * SEED_STEP,
+                                                     SOLO_CFG)[:, :n], channels)
+        y = _mono(solo)
+        take_on_tempo = on_tempo(y, sr, spec.grid.bpm)
+        starts = notes.note_starts(y, sr)
         for i in todo:
-            a, b = spans[i]
-            take, base = out[:, a:b], backing[:, a:b]
-            fit = checks.key_fit(_mono(take), sr, spec.grid.key)
-            base_fit = checks.key_fit(_mono(base), sr, spec.grid.key)
-            ok = (fit >= checks.MIN_KEY_FIT or fit >= base_fit - KEY_FIT_SLACK) and \
-                checks.rms(_mono(take - base)) >= MIN_ADDED_RMS
+            cut = notes.cut_call(y, sr, calls[i].start, calls[i].end, starts)
+            a, b = _samples(cut.start, sr), min(n, _samples(cut.end, sr))
+            take = solo[:, a:b]
+            fit = checks.key_fit(_mono(take), sr, key)
+            cut_clean = cut.start_clean and cut.end_clean
+            ok = (fit >= checks.MIN_KEY_FIT or not pitched) and checks.rms(_mono(take)) >= MIN_CALL_RMS \
+                and cut_clean and take_on_tempo
             if (ok, fit) > best[i]:
-                current[:, a:b] = take
-                best[i] = (ok, fit)
+                placed[i] = (a, take * _fade(b - a, _samples(CALL_FADE_IN, sr), _samples(CALL_FADE_OUT, sr))[None, :])
+                best[i], clean[i], tempo[i] = (ok, fit), cut_clean, take_on_tempo
         attempt += 1
         todo = [i for i in todo if not best[i][0]]
-    env = call_envelope(n, sr, calls)[None, :]  # 20 ms crossfades into and out of each call
-    return current * env + backing * (1 - env), [round(f, 3) for _, f in best], attempt
-
-
-def generate_call_phrases(spec: LoopSpec, backend: Backend, channels: int,
-                          prompt: str) -> Tuple[np.ndarray, List[float], int]:
-    """API: a separate call layer (silent outside the call bars). Inpaint is one region per request and costly
-    (~270 credits), so each phrase is made on its own and placed in code; off-key or silent phrases are remade."""
-    sr, n = backend.sample_rate, _samples(spec.seconds, backend.sample_rate)
-    calls = spec.call.calls(spec.grid)
-    spans = [(_samples(r.start, sr), min(n, _samples(r.end, sr))) for r in calls]
+    kept = [p for p in placed if p is not None]
     layer = np.zeros((channels, n), dtype=np.float32)
-    best = [(False, -1.0)] * len(calls)
-    todo, attempt = list(range(len(calls))), 0
-    while todo and attempt < CALL_ATTEMPTS:
-        seed = spec.seed + 1 + attempt * SEED_STEP
-        for i in todo:
-            r = calls[i]
-            a, b = spans[i]
-            take = _match_channels(backend.text_to_audio(prompt, r.end - r.start, seed + r.variation, CALL_CFG),
-                                   channels)[:, :b - a]
-            score = _phrase_score(take, sr, spec.grid.key)
-            if score > best[i]:
-                layer[:, a:a + take.shape[1]] = take
-                layer[:, a + take.shape[1]:b] = 0
-                best[i] = score
-        attempt += 1
-        todo = [i for i in todo if not best[i][0]]
-    return layer * call_envelope(n, sr, calls)[None, :], [round(f, 3) for _, f in best], attempt
+    for a, take in kept:
+        layer[:, a:a + take.shape[1]] = take
+    held = np.concatenate([layer[:, a:a + t.shape[1]] for a, t in kept], axis=1)
+    over = np.concatenate([backing[:, a:a + t.shape[1]] for a, t in kept], axis=1)
+    layer *= CALL_LEVEL * checks.rms(_mono(over)) / (checks.rms(_mono(held)) + 1e-9)
+    return Calls(layer, [round(f, 3) for _, f in best], attempt, clean, tempo)
+
+
+def on_tempo(y: np.ndarray, sr: int, target: float) -> bool:
+    """True if the audio's tempo is within TEMPO_ACCEPT of the target (or there is no beat to measure)."""
+    bpm = checks.detect_bpm(_mono(y), sr, target, TEMPO_SEARCH)
+    return bpm is None or abs(bpm - target) / target <= TEMPO_ACCEPT
+
+
+def lead_key(spec: LoopSpec, backing: "checks.KeyCheck") -> Key:
+    """The key the calls are made in: the one asked for if the backing plays in it (or its relative, the same notes),
+    else the key the backing was found in. A lead in the asked-for key over a backing in another key clashes."""
+    return spec.grid.key if backing.matches else backing.found
 
 
 def generate_backing(spec: LoopSpec, backend: Backend) -> Tuple[np.ndarray, "checks.KeyCheck", bool, int]:
     """The backing loop. The model writes an ending (fade or stop) near the length it is given, so it is asked for
-    TAIL_BARS extra bars that are cut off. Regenerated with a new seed if the key is wrong or it still fades out.
-    Returns (audio, key check, tail ok, attempts)."""
+    TAIL_BARS extra bars that are cut off. Regenerated with a new seed if the key is wrong, it still fades out or its tempo
+    is off the target (the calls are cut on the target's grid). Returns (audio, key check, tail ok, attempts)."""
     n = _samples(spec.seconds, backend.sample_rate)
     extra = spec.grid.seconds(TAIL_BARS)
     best = None
@@ -283,32 +284,20 @@ def generate_backing(spec: LoopSpec, backend: Backend) -> Tuple[np.ndarray, "che
                                       BACKING_CFG)[:, :n]
         key = checks.check_key(audio, backend.sample_rate, spec.grid.key)
         tail_ok = not checks.fades_out(audio, backend.sample_rate, spec.grid.bar_seconds)
-        score = (key.matches and tail_ok, tail_ok, key.matches, key.fit)
+        tempo_ok = on_tempo(audio, backend.sample_rate, spec.grid.bpm)
+        score = (key.matches and tail_ok and tempo_ok, tail_ok, key.matches, tempo_ok, key.fit)
         if best is None or score > best[0]:
             best = (score, audio, key, tail_ok)
-        if key.matches and tail_ok:
+        if key.matches and tail_ok and tempo_ok:
             break
     _, audio, key, tail_ok = best
     return audio, key, tail_ok, attempt + 1
 
 
-def _calls_passed(spec: LoopSpec, sr: int, backing: np.ndarray, heard: np.ndarray, fits: List[float],
-                  in_context: bool) -> bool:
-    """Same rule the generators retry on: in key (scale fit, or for calls on the backing, close to the backing's own
-    fit in those bars)."""
-    if not in_context:
-        return all(f >= checks.MIN_KEY_FIT for f in fits)
-    out = []
-    for r, f in zip(spec.call.calls(spec.grid), fits):
-        base = backing[:, _samples(r.start, sr):_samples(r.end, sr)]
-        out.append(f >= checks.MIN_KEY_FIT or f >= checks.key_fit(_mono(base), sr, spec.grid.key) - KEY_FIT_SLACK)
-    return all(out)
-
-
 def check_loop(spec: LoopSpec, sr: int, backing: np.ndarray, key: "checks.KeyCheck") -> LoopCheck:
     y = _mono(backing)
     target = spec.grid.bpm
-    bpm = checks.detect_bpm(y, sr, target)
+    bpm = checks.detect_bpm(y, sr, target, TEMPO_SEARCH)
     check = LoopCheck(
         bpm_found=round(bpm, 1) if bpm else None,
         bpm_ok=abs(bpm - target) / target <= BPM_TOLERANCE if bpm else None,
@@ -320,13 +309,20 @@ def check_loop(spec: LoopSpec, sr: int, backing: np.ndarray, key: "checks.KeyChe
 def _warnings_for(check: LoopCheck, spec: LoopSpec) -> List[str]:
     out = []
     if check.bpm_ok is False:
-        out.append(f"Tempo check: found {check.bpm_found} BPM, asked for {spec.grid.bpm:g}.")
-    if check.key_ok is False:
-        out.append(f"Key check: backing sounds like {check.key_found}, asked for {spec.grid.key} "
+        out.append(f"Tempo check: found {check.bpm_found} BPM, asked for {spec.grid.bpm:g} "
                    f"(after {check.backing_attempts} tries).")
+    if check.key_ok is False:
+        lead = f"; the lead was made in {check.lead_key} to match it" if check.lead_key else ""
+        out.append(f"Key check: backing sounds like {check.key_found}, asked for {spec.grid.key} "
+                   f"(after {check.backing_attempts} tries){lead}.")
     if check.calls_in_key is False:
         out.append(f"Key check: some calls are still off key after {check.call_attempts} tries "
-                   f"(key fits {check.call_key_fits}).")
+                   f"(key fits {check.call_key_fits} to {check.lead_key}).")
+    if check.calls_on_tempo is False:
+        out.append(f"Some calls come from a take that is not on {spec.grid.bpm:g} BPM after {check.call_attempts} tries, "
+                   f"so they may drift against the backing.")
+    if check.calls_clean is False:
+        out.append(f"Some calls still start or end in the middle of a note after {check.call_attempts} tries.")
     if check.tail_ok is False:
         out.append(f"The backing fades out in its last bar (after {check.backing_attempts} tries); the loop dips there.")
     return out
@@ -362,27 +358,25 @@ def _render_part(spec: LoopSpec, backend: Backend, timings: dict, prompts: dict)
 
     call = None
     heard = backing  # what the player hears
-    call_fits = call_attempts = None
+    calls_made: Optional[Calls] = None
     if spec.call:
         t = time.perf_counter()
-        if backend.max_regions is None:  # local: calls made on the backing itself
-            prompts["call"] = call_response.lead_prompt(INSTRUMENTS[spec.call.instrument][0], spec.grid.bpm,
-                                                        spec.grid.key)
-            heard, call_fits, call_attempts = generate_calls_on_backing(spec, backend, backing, prompts["call"])
-            # the separated lead (x LEAD_GAIN) over the untouched backing; without demucs, all the inpaint changed
-            call = heard - backing
-        else:  # API: separate phrases placed on the grid
-            prompts["call"] = call_prompt(spec.call, spec.grid)
-            call, call_fits, call_attempts = generate_call_phrases(spec, backend, backing.shape[0], prompts["call"])
-            heard = backing * BACKING_GAIN + call * CALL_GAIN
+        key = lead_key(spec, backing_key)  # the backing may have come out in another key than the one asked for
+        prompts["call"] = call_prompt(spec.call, replace(spec.grid, key=key), spec.style.genres)
+        calls_made = generate_calls(spec, backend, backing, prompts["call"], key)
+        call = calls_made.layer
+        heard = backing + call  # the backing is untouched in every bar; the calls are added over it
         _time(timings, "call", t)
 
     t = time.perf_counter()
     check = check_loop(spec, sr, backing, backing_key)
     check.backing_attempts, check.tail_ok = backing_attempts, tail_ok
     if spec.call:
-        check.call_key_fits, check.call_attempts = call_fits, call_attempts
-        check.calls_in_key = _calls_passed(spec, sr, backing, heard, call_fits, backend.max_regions is None)
+        check.call_key_fits, check.call_attempts = calls_made.fits, calls_made.attempts
+        if spec.call.instrument != "drums":  # drums have no key
+            check.lead_key = str(key)
+            check.calls_in_key = all(f >= checks.MIN_KEY_FIT for f in calls_made.fits)
+        check.calls_clean, check.calls_on_tempo = all(calls_made.clean), all(calls_made.on_tempo)
     _time(timings, "checks", t)
     return _Part(backing, heard, call, check)
 
@@ -434,8 +428,7 @@ def join_sections(spec: LoopSpec, backend: Backend, backing: np.ndarray, heard: 
         a, b = _samples(r.start, sr), _samples(r.end, sr)
         filled[:, a:b] = inpaint_transition(spec, backend, backing, r, spec.seed + 3 + j * SECTION_SEED_STEP)
     env = call_envelope(total, sr, regions)[None, :]
-    gain = 1.0 if backend.max_regions is None else BACKING_GAIN  # the backing's level in the mix
-    heard = filled * gain * env + heard * (1 - env)
+    heard = filled * env + heard * (1 - env)
     call = call * (1 - env) if call is not None else None
     return filled * env + backing * (1 - env), heard, call, regions
 
@@ -471,9 +464,6 @@ def _render(spec: LoopSpec, backend: Backend, out_dir: Path, timings: dict) -> L
         calls = [c for c in calls if not any(c.start < t.end and t.start < c.end for t in transitions)]
 
     warnings = []
-    if spec.call and spec.call.separate and backend.max_regions is None and not call_response.demucs_available():
-        warnings.append("demucs is not installed, so the calls keep everything the model redrew in the call bars "
-                        "(the band too), not just the lead.")
     for i, p in enumerate(parts):
         prefix = f"Section {i + 1}: " if spec.sections > 1 else ""
         warnings += [prefix + w for w in _warnings_for(p.check, spec)]

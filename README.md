@@ -177,9 +177,9 @@ Response (trimmed):
  "gap_regions": [{"start": 4.8, "end": 9.6, "bars": [3, 4]}, {"start": 14.4, "end": 19.2, "bars": [7, 8]}],
  "loop_bars": 8, "section_bars": 8,
  "section_regions": [{"start": 0.0, "end": 19.2, "bars": [1, 8], "variation": 0}], "transition_regions": [],
- "prompts": {"backing": "...", "call": "a unique solo electric guitar lead playing a short melodic lick over the top, instrumental 100 BPM, E major"},
+ "prompts": {"backing": "...", "call": "TrackType: Instrument, a warm expressive solo electric guitar track in a pop style, playing a catchy melodic lead line with clear single notes and light chords, steady rhythm, live-recorded in a studio, 100 BPM, E major"},
  "check": {"bpm_found": 100.0, "bpm_ok": true, "key_found": "E major", "key_ok": true, "key_fit": 0.80, "tail_ok": true,
-           "backing_attempts": 1, "call_key_fits": [0.89, 0.91], "calls_in_key": true, "call_attempts": 1},
+           "backing_attempts": 1, "call_key_fits": [0.89, 0.91], "calls_in_key": true, "calls_clean": true, "call_attempts": 1},
  "file": "loops/3f2a9c1b7e44/backing.wav", "audioUrl": "/media/loops/3f2a9c1b7e44/mix.wav", "waveformUrl": "...",
  "warnings": [], "timings": {"load": 0.0, "backing": 4.0, "call": 6.8, "checks": 0.03, "save": 0.03}}
 ```
@@ -187,16 +187,16 @@ Response (trimmed):
 How it is made (`services/loops/generate.py`):
 
 1. **Backing**: text-to-audio from the start page's prompt, 2 bars longer than the loop and cut (the model writes an ending near the length it is given). Regenerated (new seed, up to 3 tries) if its key is wrong or its last bar still fades out.
-2. **Calls, local model**: the backing goes back into the model and only the call bars are regenerated, with the player's instrument added (the backing is already the inpaint source, so the call prompt asks only for the lead over the top, as in `scripts/call_response.py`). So the calls follow the band's chords, key and groove. The inpaint redraws the whole call bar, so only its lead is kept: it is stem-separated (demucs `htdemucs_6s`) and added at 1.5x (`LEAD_GAIN`) over the **untouched** backing, which is exact in every bar. A call that is off key (vs the scale, or the backing's own fit in those bars) or whose lead is missing (the model played another instrument) is regenerated alone, in context, up to 4 passes. `mix.wav` is what to play; `call.wav` is the lead alone. demucs is optional: without it, a call keeps everything the model redrew in its bars (the band too), and the loop's `warnings` say so. It can also be turned off in the site menu (☰ → Generation → Stem separation), which makes call-mode loops faster to generate, with the same trade-off (no warning then); the switch is a cookie, `analysis_separation=off`, read by `/api/loops` and `/api/transitions`.
-3. **Calls, API**: separate phrases (text-to-audio) placed on the grid, because API inpaint takes one region per request and is far more expensive.
-4. **Sections** (with `sections` over 1): steps 1–3 are done once per section, each with its own seed, and each
+2. **Calls** (same on the local model and the API, text-to-audio only): the player's instrument is generated **alone**, as one solo take as long as the loop, in the loop's key and tempo, with the Stable Audio 3 stem prompt format (`TrackType: Instrument, a warm expressive solo <instrument> track in a <genre> style, playing a catchy melodic lead line ..., <bpm> BPM, <key>`). The call bars are cut out of that take and laid over the **untouched** backing, so every call is a different stretch of the take and the backing is exact in every bar. The backing is made without the player's instrument (`no <instrument>` in its prompt), so the calls are the only place it plays. The take does not hear the backing: it matches its key and tempo, not its chords.
+   A cut is moved onto a note boundary (`services/loops/notes.py`): a call comes in on a note start, or waits for the next one if a note is already sounding (at most half the call), and ends before a note that would be chopped off; each cut goes at the quietest point just before a note's start. A call is checked on its own (in key, not for drums; loud enough; clean cuts) and one that fails is taken from a new solo take (new seed), up to 4 takes. Calls start up to about 0.16 s before their bar line when a note starts just before it, so the attack is kept.
+3. **Sections** (with `sections` over 1): steps 1–2 are done once per section, each with its own seed, and each
    section's loop is repeated to the section's length. Then the last 2 bars of every section are **inpainted** into a
    transition: the model gets a window of 4 bars before, the transition, and 4 bars of the next section after, and
    regenerates only the transition. The last section's transition leads into the first, so the whole track loops
    seamlessly. One inpaint request per transition (the window keeps it well within the model's length limit, and the
    API takes one region per request). In the transitions the player hears the band only, so a call there is dropped.
    `bars`, `seconds` and the regions cover the whole track; warnings say which section they are about.
-5. **Checks** (`services/loops/checks.py`): tempo, `check_key` (detected key and key fit: the share of pitch energy on the scale's notes, usable on any audio), loop-end fade. Failing ones add `warnings`.
+4. **Checks** (`services/loops/checks.py`): tempo, `check_key` (detected key and key fit: the share of pitch energy on the scale's notes, usable on any audio), loop-end fade. Failing ones add `warnings`.
 
 `STABLE_AUDIO_BACKEND=auto` (default) uses the local model if it loads, otherwise the API, with a warning.
 
