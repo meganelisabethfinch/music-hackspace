@@ -8,6 +8,8 @@ The result is plain JSON-able data (see docs/player-analysis.md for the format).
 
 from __future__ import annotations
 
+import logging
+import threading
 import warnings
 
 PITCH_CLASS = {"C": 0, "B#": 0, "C#": 1, "Db": 1, "D": 2, "D#": 3, "Eb": 3, "E": 4, "Fb": 4, "E#": 5, "F": 5,
@@ -56,6 +58,8 @@ def analyse_take(audio_path: str, root: str = "C", mode: str = "major", tempo: f
           (who to jam with, in order, to get there) and a 2D style map.
     debug: also return what was heard (notes, onsets, beat grid), e.g. to draw a piano roll.
     """
+    wait_for_warm_up()  # if the models are still loading in the background, finish that rather than load twice
+
     import librosa
     import numpy as np
 
@@ -155,3 +159,57 @@ def warm_up() -> None:
     matching._encoder(); matching._rows(); matching.musical_graph(); matching.contrast_graph(); matching.genre_members()
     journey._cultural(); journey._facets()
     notes._model(); sound._load()
+    _warm_librosa()
+
+
+def _warm_librosa() -> None:
+    """librosa's first load (it sets up resampling) and first beat tracking (numba compiles it) take ~10 s: do both
+    once on a second of quiet noise."""
+    import os
+    import tempfile
+
+    import librosa
+    import numpy as np
+    import soundfile as sf
+
+    noise = (np.random.default_rng(0).standard_normal(44100) * 0.01).astype(np.float32)
+    fd, path = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
+    try:
+        sf.write(path, noise, 44100)
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            y, sr = librosa.load(path, sr=22050)
+            librosa.onset.onset_detect(y=y, sr=sr, units="time")
+            librosa.beat.beat_track(y=y, sr=sr, start_bpm=100, units="time")
+    finally:
+        os.unlink(path)
+
+
+# The first analysis after the server starts spends ~45 s loading models and data (~1 s once they are loaded). The
+# session page starts loading them in the background, so they are ready by the time the player presses Finish.
+_warm_guard = threading.Lock()
+_warm_thread: threading.Thread | None = None
+
+
+def _warm_up_logged() -> None:
+    try:
+        warm_up()
+    except Exception:  # e.g. the WASABI data is missing: the analysis itself will say so
+        logging.getLogger(__name__).warning("could not preload the analysis models", exc_info=True)
+
+
+def start_warm_up() -> None:
+    """Load the models and data in a background thread (once per process; later calls do nothing)."""
+    global _warm_thread
+    with _warm_guard:
+        if _warm_thread is None:
+            _warm_thread = threading.Thread(target=_warm_up_logged, name="analysis-warm-up", daemon=True)
+            _warm_thread.start()
+
+
+def wait_for_warm_up() -> None:
+    """If the background warm-up is running, wait for it to finish."""
+    thread = _warm_thread
+    if thread is not None and thread is not threading.current_thread():
+        thread.join()

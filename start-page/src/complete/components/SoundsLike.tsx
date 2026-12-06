@@ -3,6 +3,7 @@ import { PhotoBackdrop } from "../../components/Pad";
 import { artistPhoto } from "../../lib/photos";
 import { percent, type ArtistMatch } from "../data";
 import { PanelTitle, type PanelState } from "./SampleBadge";
+import { Skeleton } from "./Skeleton";
 
 const PAD =
   "relative flex items-end overflow-hidden rounded-panel border border-line bg-panel-2 p-2.5 " +
@@ -31,12 +32,25 @@ function ArtistPad({ artist, top }: { artist: ArtistMatch; top: boolean }) {
   );
 }
 
+// While the take is analysed: three empty pads in the shape of the real ones.
+function PadSkeleton() {
+  return (
+    <li className="flex flex-col gap-2">
+      <Skeleton className="aspect-square rounded-panel" />
+      <Skeleton className="h-1 rounded-sm" />
+      <Skeleton className="h-3 w-3/4 rounded-sm" />
+    </li>
+  );
+}
+
 export function SoundsLike({ artists, state = "sample" }: { artists: ArtistMatch[]; state?: PanelState }) {
   return (
-    <section aria-labelledby="sounds-like" className="rounded-panel border border-line bg-panel p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+    <section aria-labelledby="sounds-like" aria-busy={state === "analysing"} className="rounded-panel border border-line bg-panel p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
       <PanelTitle id="sounds-like" title="You sounded most like" note="Matched on how you played: timing, note choice and sound." state={state} />
       <ol className="m-0 grid list-none grid-cols-3 gap-3 p-0">
-        {artists.slice(0, 3).map((a, i) => <ArtistPad key={a.name} artist={a} top={i === 0} />)}
+        {state === "analysing"
+          ? [0, 1, 2].map(i => <PadSkeleton key={i} />)
+          : artists.slice(0, 3).map((a, i) => <ArtistPad key={a.name} artist={a} top={i === 0} />)}
       </ol>
     </section>
   );
