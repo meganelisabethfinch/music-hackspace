@@ -44,16 +44,35 @@ def test_live_transition_inpaints_a_gap_between_the_loops(client, out_dir):
     old, _ = sf.read(out_dir / "loops" / first["id"] / "mix.wav", always_2d=True)
     new, _ = sf.read(folder / "mix.wav", always_2d=True)
     clip, _ = sf.read(folder / "transition.wav", always_2d=True)
-    hard, _ = sf.read(folder / "transition_nofade.wav", always_2d=True)
-    f, b = round(generate.FADE_SECONDS * SR), round(24.0 * SR)
-    assert len(clip) == len(hard) == len(old) + round(4.8 * SR) + len(new)
-    # Exactly the old and new mixes outside the two short crossfades; the no-fade clip is exact right up to the joins.
-    assert np.allclose(clip[:len(old) - f], old[:-f], atol=1e-4) and np.allclose(clip[b + f:], new[f:], atol=1e-4)
-    assert np.allclose(hard[:len(old)], old, atol=1e-4) and np.allclose(hard[b:], new, atol=1e-4)
+    b = round(24.0 * SR)
+    assert len(clip) == len(old) + round(4.8 * SR) + len(new)
+    # Same tempo: the old and new mixes exactly as heard either side of the DJ-mixed transition.
+    assert np.allclose(clip[:len(old)], old, atol=1e-4) and np.allclose(clip[b:], new, atol=1e-4)
+    gap = clip[len(old):b]
+    assert np.isfinite(gap).all() and np.abs(gap).max() <= 1.0 and np.abs(gap).max() > 0.01
+    assert not (folder / "transition_nofade.wav").exists()
 
     # and it chains
     again = client.post("/api/transitions", json={"from": loop["id"], "artists": "Frank Sinatra"})
     assert again.status_code == 200
+
+
+def test_live_transition_with_a_tempo_change_crossfades_the_models_render(client, out_dir):
+    first = client.post("/api/loops", json=BASE).get_json()
+    t = client.post("/api/transitions", json={"from": first["id"], "artists": "Oasis", "tempo": 120})
+    assert t.status_code == 200, t.get_json()
+    loop = t.get_json()["loop"]
+
+    folder = out_dir / "loops" / loop["id"]
+    old, _ = sf.read(out_dir / "loops" / first["id"] / "mix.wav", always_2d=True)
+    new, _ = sf.read(folder / "mix.wav", always_2d=True)
+    clip, _ = sf.read(folder / "transition.wav", always_2d=True)
+    hard, _ = sf.read(folder / "transition_nofade.wav", always_2d=True)
+    f, b = round(generate.FADE_SECONDS * SR), len(old) + round(4.8 * SR)
+    assert len(clip) == len(hard) == b + len(new)
+    # Exactly the old and new mixes outside the two short crossfades; the no-fade clip is exact right up to the joins.
+    assert np.allclose(clip[:len(old) - f], old[:-f], atol=1e-4) and np.allclose(clip[b + f:], new[f:], atol=1e-4)
+    assert np.allclose(hard[:len(old)], old, atol=1e-4) and np.allclose(hard[b:], new, atol=1e-4)
 
 
 @pytest.mark.parametrize("body,code", [({"from": "0123456789ab"}, 404), ({"from": "../x"}, 400), ({}, 400)])
@@ -107,7 +126,7 @@ def test_live_transition_replaces_the_last_transition_of_a_track_with_sections(c
 
     old, _ = sf.read(out_dir / "loops" / first["id"] / "mix.wav", always_2d=True)
     new, _ = sf.read(out_dir / "loops" / loop["id"] / "mix.wav", always_2d=True)
-    clip, _ = sf.read(out_dir / "loops" / loop["id"] / "transition_nofade.wav", always_2d=True)
+    clip, _ = sf.read(out_dir / "loops" / loop["id"] / "transition.wav", always_2d=True)
     cut, b = round(last["start"] * SR), round(t["switch_at"] * SR)
     assert len(clip) == cut + round(4.8 * SR) + len(new)
     assert np.allclose(clip[:cut], old[:cut], atol=1e-4) and np.allclose(clip[b:], new, atol=1e-4)
