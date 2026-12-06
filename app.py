@@ -413,6 +413,16 @@ def _take_lock(take: str) -> threading.Lock:
         return _take_locks.setdefault(take, threading.Lock())
 
 
+@app.post("/api/prompt")
+def loop_prompt():
+    """The backing prompt (and band) for the start page's settings, as /api/loops will generate it. The prompt is
+    only written in services/loops/prompts.py. JSON: instrument, artists, genres, key (optional), tempo, seed."""
+    try:
+        return jsonify(loops.prompt_preview(request.get_json(silent=True) or {}))
+    except loops.LoopError as e:
+        return jsonify({"error": str(e)}), 400
+
+
 @app.post("/api/loops")
 def create_loop():
     """One seamless backing loop (plus a call layer in call mode) from the start page's sessionParams.

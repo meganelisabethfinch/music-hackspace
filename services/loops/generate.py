@@ -25,7 +25,7 @@ from scripts import call_response
 
 from . import checks
 from .backends import ApiBackend, Backend, choose_backend
-from .prompts import INSTRUMENTS, backing_prompt, call_prompt
+from .prompts import INSTRUMENTS, backing_prompt, band, call_prompt
 from .types import (MAX_SECTIONS, CallPattern, Grid, Key, Loop, LoopCheck, LoopError, LoopSpec, Region,
                     default_variations)
 
@@ -56,9 +56,16 @@ _INSTRUMENT_ALIASES = {"saxophone": "sax", "vocal": "voice", "vocals": "voice", 
 
 # ---------- Request -> spec ----------
 
+def random_key(seed: int) -> Key:
+    """The key when none is asked for: picked from the seed, so the same seed gives the same key. It goes into the
+    backing's prompt and the calls', and the checks use it, as if it had been chosen."""
+    rng = random.Random(seed)
+    return Key(rng.randrange(12), rng.choice(("major", "minor")))
+
+
 def plan_sections(grid: Grid, loop_bars: int, transitions: int, length_minutes: float) -> Tuple[int, int]:
-    """The start page's Transitions (a new section every N bars, 0 = none) and Length (minutes) -> (sections,
-    bars per section). A section is a whole number of loops, at least N bars. As many sections as fit the length
+    """Older start pages: Transitions (a new section every N bars, 0 = none) and Length (minutes) -> (sections,
+    bars per section). The start page now sends sections and section_bars itself. A section is a whole number of loops, at least N bars. As many sections as fit the length
     (at least 2 when transitions are on, at most MAX_SECTIONS); the track then repeats."""
     if transitions <= 0:
         return 1, loop_bars
@@ -84,16 +91,41 @@ def _number(data: dict, name: str, default=None, cast=float):
         raise LoopError(f"{name} must be a number, got {value!r}")
 
 
-def spec_from_params(data: dict) -> LoopSpec:
-    """Parse the start page's sessionParams (query string or JSON body). Raises LoopError on bad input."""
+def _section_bars(data, default: int) -> int:
+    return max(1, _number(data, "section_bars", default, int))
+
+
+def _style_settings(data):
+    """What the backing's prompt is made from: (instrument, seed, key as asked or "", grid, artists, genres). With
+    no key asked for, one is picked from the seed."""
     instrument = str(data.get("instrument") or "").strip().lower()
     instrument = _INSTRUMENT_ALIASES.get(instrument, instrument)
+    seed = _number(data, "seed", None, int)
+    if seed is None:
+        seed = random.randrange(2 ** 31)
+    key = str(data.get("key") or "").strip()  # none: any key will do, so one is picked
+    grid = Grid(_number(data, "tempo", 100), Key.parse(key) if key else random_key(seed))
+    return instrument, seed, key, grid, _as_list(data.get("artists")), _as_list(data.get("genres"))
+
+
+def prompt_preview(data) -> dict:
+    """The prompt and band the start page shows: the same text the loop will be generated from (send the same seed
+    to /api/loops, and a randomly picked key is the same too)."""
+    instrument, _, _, grid, artists, genres = _style_settings(data)
+    return {"prompt": backing_prompt(grid, instrument, artists, genres).prompt, "band": band(instrument, genres),
+            "key": str(grid.key)}
+
+
+def spec_from_params(data: dict) -> LoopSpec:
+    """Parse the start page's sessionParams (query string or JSON body). Raises LoopError on bad input."""
+    instrument, seed, key, grid, artists, genres = _style_settings(data)
     mode = str(data.get("mode") or "play").lower()
     if mode not in ("play", "call"):
         raise LoopError(f"mode must be 'play' or 'call', got {mode!r}")
 
-    grid = Grid(_number(data, "tempo", 100), Key.parse(str(data.get("key") or "C major")))
-    artists, genres = _as_list(data.get("artists")), _as_list(data.get("genres"))
+    prompt = data.get("prompt") or None  # text instead of the settings' prompt (the API; older start-page links)
+    if prompt and not key:  # then it has no key: add the one picked (the calls use it too)
+        prompt = f"{prompt}, {grid.key}"
     call = None
     if mode == "call":
         if instrument not in INSTRUMENTS:
@@ -101,16 +133,24 @@ def spec_from_params(data: dict) -> LoopSpec:
         bars = _number(data, "bars", 2, int)
         variations = _number(data, "variations", None, int) or default_variations(bars if bars in (1, 2, 4) else 2)
         separate = str(data.get("separation", True)).lower() not in ("false", "off", "0", "no")
+        if data.get("sections") not in (None, ""):
+            # As many different calls as fit a section: 4-bar trading in 8-bar sections is one exchange (4 bars
+            # call, 4 bars you), so one call, not two.
+            exchanges = max(1, _section_bars(data, 2 * bars) // (2 * bars))
+            variations = max(v for v in range(1, variations + 1) if exchanges % v == 0)
         call = CallPattern(bars, instrument, variations, separate)
 
-    seed = _number(data, "seed", None, int)
     loop_bars = call.cycle_bars if call else PLAY_BARS
-    sections, section_bars = plan_sections(grid, loop_bars, _number(data, "transitions", 0, int),
-                                           _number(data, "length", DEFAULT_LENGTH_MINUTES))
+    if data.get("sections") not in (None, ""):  # the start page: N sections of section_bars bars each
+        sections = _number(data, "sections", 1, int)
+        section_bars = -(-_section_bars(data, loop_bars) // loop_bars) * loop_bars  # whole loops
+    else:
+        sections, section_bars = plan_sections(grid, loop_bars, _number(data, "transitions", 0, int),
+                                               _number(data, "length", DEFAULT_LENGTH_MINUTES))
     spec = LoopSpec(
-        style=backing_prompt(grid, instrument, artists, genres, data.get("prompt") or None),
+        style=backing_prompt(grid, instrument, artists, genres, prompt),
         grid=grid, instrument=instrument, call=call, bars=PLAY_BARS,
-        seed=seed if seed is not None else random.randrange(2 ** 31),
+        seed=seed,
         sections=sections, section_bars=section_bars,
     )
     spec.validate()
