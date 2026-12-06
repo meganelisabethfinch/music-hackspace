@@ -4,13 +4,12 @@ import { exchangesNote, formatLength, plan, sectionsNote, startStatus, tradingSu
 import { usePrompt } from "../lib/usePrompt";
 import { LitButton } from "./LitButton";
 
-function Row({ label, note, children }: { label: string; note?: string; children: ReactNode }) {
+function Row({ label, children }: { label: string; children: ReactNode }) {
   return (
     <div className="grid grid-cols-[84px_1fr] gap-3 border-b border-line py-3 last:border-b-0">
       <dt className="text-sm text-muted">{label}</dt>
       <dd className="m-0 min-w-0">
         {children}
-        {note && <p className="mt-1 text-xs text-muted">{note}</p>}
       </dd>
     </div>
   );
@@ -62,10 +61,10 @@ export function SessionSheet({ state, onStart }: { state: JamState; onStart: () 
           </AnimatePresence>
           <Row label="Band"><Lines items={preview?.band ?? []} empty="" /></Row>
           <Row label="Genres"><Lines items={state.genres} empty="None chosen" /></Row>
-          <Row label="Key" note="Checked after generating. Followed in about 6 of 10 tests.">
-            <span className="font-mono">{state.root ? `${state.root} ${state.mode}` : "Any (picked at random)"}</span>
+          <Row label="Key">
+            <span className="font-mono">{state.root ? `${state.root} ${state.mode}` : "Any"}</span>
           </Row>
-          <Row label="Tempo" note="Followed in 8/8 test tracks.">
+          <Row label="Tempo">
             <span className="font-mono">{p.tempo} BPM</span>
           </Row>
           <Row label="Length"><span className="font-mono">{formatLength(p.seconds)}</span></Row>
