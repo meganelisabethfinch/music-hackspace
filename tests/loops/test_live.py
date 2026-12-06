@@ -89,3 +89,31 @@ def test_live_transition_with_a_pause_is_regenerated(client):
     t = client.post("/api/transitions", json={"from": first["id"], "artists": "Oasis"}).get_json()["transition"]
     assert len(takes) == 2 and takes[0] != takes[1]
     assert t["timings"]["transition_attempts"] == 2 and not any("pause" in w for w in t["warnings"])
+
+
+def test_live_transition_replaces_the_last_transition_of_a_track_with_sections(client, out_dir):
+    first = client.post("/api/loops", json={**BASE, "transitions": 8, "length": 1}).get_json()
+    sections, joins = first["section_regions"], first["transition_regions"]
+    assert len(sections) >= 2
+    last = joins[-1]  # leads from the last section back to the first
+    r = client.post("/api/transitions", json={"from": first["id"], "artists": "Oasis", "transition_bars": 2})
+    assert r.status_code == 200, r.get_json()
+    t, loop = r.get_json()["transition"], r.get_json()["loop"]
+
+    # The new transition takes the old last transition's place: A -> [a->b] -> B -> [b->new] -> new.
+    assert {k: last[k] for k in ("start", "end", "bars")} == t["replaced"]
+    assert t["bridge"]["start"] == pytest.approx(last["start"]) and t["bridge"]["bars"][0] == last["bars"][0]
+    assert t["switch_at"] == pytest.approx(last["start"] + 2 * 2.4)
+
+    old, _ = sf.read(out_dir / "loops" / first["id"] / "mix.wav", always_2d=True)
+    new, _ = sf.read(out_dir / "loops" / loop["id"] / "mix.wav", always_2d=True)
+    clip, _ = sf.read(out_dir / "loops" / loop["id"] / "transition_nofade.wav", always_2d=True)
+    cut, b = round(last["start"] * SR), round(t["switch_at"] * SR)
+    assert len(clip) == cut + round(4.8 * SR) + len(new)
+    assert np.allclose(clip[:cut], old[:cut], atol=1e-4) and np.allclose(clip[b:], new, atol=1e-4)
+
+
+def test_live_transition_after_a_single_loop_is_appended(client):
+    first = client.post("/api/loops", json=BASE).get_json()
+    t = client.post("/api/transitions", json={"from": first["id"], "artists": "Oasis"}).get_json()["transition"]
+    assert t["replaced"] is None and t["bridge"]["start"] == pytest.approx(first["seconds"])

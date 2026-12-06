@@ -470,3 +470,21 @@ def test_calls_without_demucs_still_work_and_warn(out_dir):
     fake = FakeBackend()
     loop = generate_loop(spec_from_params(call_params(2)), "local", choose=lambda pref, w: fake, out_dir=out_dir)
     assert loop.calls and any("demucs is not installed" in w for w in loop.warnings)
+
+
+def test_separation_can_be_turned_off(out_dir, monkeypatch):
+    """The site menu's "Source separation" switch: off, demucs is never asked for (even when installed) and there
+    is no warning about it."""
+    from scripts import call_response
+
+    monkeypatch.setattr(call_response, "demucs_available", lambda: True)
+    asked = []
+    monkeypatch.setattr(call_response, "demucs_lead", lambda instrument: asked.append(instrument))
+    assert spec_from_params(call_params(2)).call.separate
+    spec = spec_from_params(call_params(2, separation=False))
+    assert not spec.call.separate
+    fake = FakeBackend()
+    loop = generate_loop(spec, "local", choose=lambda pref, w: fake, out_dir=out_dir)
+    assert loop.calls and asked == [] and not any("demucs" in w for w in loop.warnings)
+    generate_loop(spec_from_params(call_params(2)), "local", choose=lambda pref, w: fake, out_dir=out_dir)
+    assert asked == ["electric guitar"]

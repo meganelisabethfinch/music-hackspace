@@ -128,7 +128,7 @@ export interface JamState {
 
 export const initialState: JamState = {
   instrument: null, artists: [], genres: [], autoGenres: {}, shownArtists: [...FEATURED], extraTags: {}, genresExpanded: false,
-  root: "C", mode: "major", sessionMode: "play", bars: DEFAULT_BARS, length: 5, transitions: 16, tempo: 100,
+  root: "C", mode: "major", sessionMode: "play", bars: DEFAULT_BARS, length: 1, transitions: 16, tempo: 100,
 };
 
 export function tagsFor(s: JamState, a: string): string[] {
