@@ -565,6 +565,7 @@ function playClip(at) {
 function playNewLoop() {
   const { loop: d, next } = nextUp;
   nextUp = null;
+  setNext("");  // even if no frame saw the switch (a background tab doesn't draw frames)
   currentLoop = d;
   track = d;  // what Save keeps from now on
   swapTo(d.audioUrl, { loop: true, base: next.origin, period: next.period, laps: 1 });
@@ -583,7 +584,7 @@ function advanceTransition() {
 
 // While a new section is on its way: count down to its transition, and switch the top bar when it starts.
 function updateTransitionInfo() {
-  if (!nextUp) return;
+  if (!nextUp) { if (nowNext && !nowNext.hidden) setNext(""); return; }
   const t = playhead.time, { transition: tr, run, next } = nextUp, name = styleName(nextUp.loop);
   if (t >= next.origin) {
     if (!nextUp.switched) { nextUp.switched = true; setNext(""); }
@@ -829,7 +830,7 @@ const playhead = {
     this.last = audio.currentTime;
   },
 };
-audio.addEventListener("timeupdate", () => playhead.update());
+audio.addEventListener("timeupdate", () => { playhead.update(); updateTransitionInfo(); });  // also in background tabs
 
 // ---------------------------------------------------------------------------------------------------------
 // Turn cue (call and response): while the track plays, the mic panel says whose turn it is. "Listen" during a

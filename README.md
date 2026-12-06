@@ -155,7 +155,7 @@ One seamless backing loop from the start page's settings (the same fields as `se
   the prompt; the calls and the checks use it too. The tempo is always in the prompt (added if missing).
 - The prompt is written by the server from these settings, in one place: `backing_prompt` in
   `services/loops/prompts.py` (the band each genre brings, the soloist, artist tags, "one steady groove throughout",
-  "no lead melody, no lead <instrument>", tempo, key). The start page shows it beforehand via `POST /api/prompt`
+  "no lead melody, no <instrument>" (none of the player's instrument in the backing at all), tempo, key). The start page shows it beforehand via `POST /api/prompt`
   (same fields; returns `prompt`, `band` and `key`) and sends a `seed`, so a randomly picked key is the same one.
   Live sections are written the same way. A `prompt` field still overrides it (made loop-safe), for testing.
 - A live transition is inpainted with the new section's own prompt, like the transitions between a track's
