@@ -29,7 +29,7 @@ function PlayerRow({ label, match, persona, jam }: { label: string; match: Artis
           <span className="text-ink">{label}</span> · plays like {match.name}{match.why ? `: ${match.why}` : ""}
         </p>
       </div>
-      <span className="font-mono text-sm font-semibold text-accent">{percent(match.score)}</span>
+      <span className="text-sm font-semibold tabular-nums text-ink">{percent(match.score)}</span>
       {jam ?? (
         <LitButton lit={false} disabled title="Coming soon"
                    className="h-9 rounded-control border border-line bg-panel-2 px-3.5 text-sm font-medium text-muted">
@@ -46,10 +46,10 @@ function RowSkeleton() {
     <li className="flex items-center gap-3 border-b border-line py-3 last:border-b-0">
       <Skeleton className="size-10 shrink-0 rounded-full" />
       <div className="flex min-w-0 flex-1 flex-col gap-2">
-        <Skeleton className="h-3.5 w-2/5 rounded-sm" />
-        <Skeleton className="h-3 w-4/5 rounded-sm" />
+        <Skeleton className="h-3.5 w-2/5 rounded-xs" />
+        <Skeleton className="h-3 w-4/5 rounded-xs" />
       </div>
-      <Skeleton className="h-4 w-9 rounded-sm" />
+      <Skeleton className="h-4 w-9 rounded-xs" />
       <Skeleton className="h-9 w-14 rounded-control" />
     </li>
   );
@@ -60,7 +60,7 @@ export function PlayersLikeYou({ matches, personas, state = "sample", jams = {},
   matches: Matches; personas: Record<keyof Matches, Persona>; state?: PanelState; jams?: Jams; onJam?: (key: string) => void;
 }) {
   return (
-    <section aria-labelledby="players-like-you" aria-busy={state === "analysing"} className="rounded-panel border border-line bg-panel p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+    <section aria-labelledby="players-like-you" aria-busy={state === "analysing"} className="rounded-panel border border-line bg-panel p-5">
       <PanelTitle id="players-like-you" title="Players like you" note="People near you to jam with next." state={state} />
       <ul className="m-0 list-none p-0">
         {state === "analysing" ? KINDS.map(k => <RowSkeleton key={k.key} />) : KINDS.map(k => (

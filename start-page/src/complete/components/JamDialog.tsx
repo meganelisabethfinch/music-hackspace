@@ -49,7 +49,7 @@ export function JamButton({ jamKey, jams, onJam, small = false }: { jamKey: stri
   const j = jams[jamKey];
   const look = j?.state === "booked" ? "border-[#23573f] bg-[#163a2b] text-[#9ff0c8]"
     : j ? "border-line-strong bg-raised text-muted"
-    : "border-accent text-accent hover:bg-accent hover:text-accent-ink";
+    : "border-line-strong text-ink hover:border-ink";
   return (
     <button type="button" onClick={() => onJam(jamKey)}
             className={`whitespace-nowrap rounded-control border font-semibold transition-colors ${small ? "mt-auto h-8 px-2 text-xs" : "h-9 px-3.5 text-sm"} ${look}`}>
@@ -76,15 +76,15 @@ export function JamDialog({ who, jam, onSend, onClose }: {
   return (
     <div role="dialog" aria-modal="true" aria-labelledby="jam-title" onClick={e => { if (e.target === e.currentTarget) onClose(); }}
          className="fixed inset-0 z-20 flex items-center justify-center bg-[rgba(5,6,8,0.7)]">
-      <div className="w-[min(480px,92vw)] rounded-[14px] border border-line-strong bg-panel p-5 shadow-[0_20px_60px_rgba(0,0,0,0.5)]">
+      <div className="w-[min(480px,92vw)] rounded-panel border border-line-strong bg-panel p-5 shadow-[0_20px_60px_rgba(0,0,0,0.5)]">
         <h3 id="jam-title" className="m-0 text-lg font-semibold">Jam with {who.persona.name}</h3>
         <p className="mb-3 mt-0.5 text-[13px] text-muted">{who.persona.instrument} · {who.persona.distance} · plays like {who.artist} · {who.where}</p>
         {jam ? (
           <>
             <div className="flex flex-col gap-2">
               {jam.thread.map((m, i) => (
-                <div key={i} className={`max-w-[85%] whitespace-pre-wrap rounded-xl px-3 py-2 text-[13px] leading-snug ${
-                  m.from === "me" ? "self-end rounded-br bg-accent text-accent-ink" : `self-start rounded-bl bg-raised ${m.from === "typing" ? "italic text-muted" : ""}`}`}>
+                <div key={i} className={`max-w-[85%] whitespace-pre-wrap rounded-control px-3 py-2 text-[13px] leading-snug ${
+                  m.from === "me" ? "self-end bg-accent text-accent-ink" : `self-start bg-raised ${m.from === "typing" ? "italic text-muted" : ""}`}`}>
                   {m.text}
                 </div>
               ))}
@@ -98,7 +98,7 @@ export function JamDialog({ who, jam, onSend, onClose }: {
             <div className="my-2.5 flex flex-wrap gap-1.5">
               {SLOTS.map(s => (
                 <button key={s} type="button" onClick={() => setSlot(s)}
-                        className={`rounded-full border px-2.5 py-1 text-xs ${s === slot ? "border-accent bg-accent text-accent-ink" : "border-line bg-panel-2 text-ink"}`}>
+                        className={`rounded-control border px-2.5 py-1 text-xs ${s === slot ? "border-accent bg-accent text-accent-ink" : "border-line bg-panel-2 text-ink"}`}>
                   {s}
                 </button>
               ))}

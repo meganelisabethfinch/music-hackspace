@@ -39,15 +39,15 @@
 }
 .turn[hidden] { display: none; }
 .turn p { margin: 0; }
-.turn-kicker { font-size: 12px; font-weight: 600; letter-spacing: 0.12em; text-transform: uppercase; color: var(--color-muted); }
-.turn-label { font-size: min(34px, 12cqi); white-space: nowrap; line-height: 1; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; color: var(--color-muted); }
+.turn-kicker { font-size: 12px; font-weight: 500; color: var(--color-muted); }
+.turn-label { font-size: min(34px, 12cqi); white-space: nowrap; line-height: 1; font-weight: 600; letter-spacing: -0.02em; color: var(--color-muted); font-variant-numeric: tabular-nums; }
 /* One dot per beat of the turn: they shrink (and their gaps) to share the box's width, however many there are */
 .turn-beats { display: flex; justify-content: center; width: 100%; gap: clamp(2px, 2cqi, 8px); }
 .turn-beats:empty { display: none; }
 .turn-beats i { flex: 0 1 12px; min-width: 0; aspect-ratio: 1; border-radius: 50%; background: var(--color-accent-ink); }
 .turn-beats i.done { opacity: 0.25; }
 /* Very long turns: a bar that empties instead of dots */
-.turn-beats b { flex: 0 1 70%; height: 8px; border-radius: 4px; background:
+.turn-beats b { flex: 0 1 70%; height: 8px; border-radius: 2px; background:
   linear-gradient(to right, rgb(0 0 0 / 0.2) var(--done), var(--color-accent-ink) var(--done)); }
 /* Count-in: the number is the thing to read */
 .turn[data-turn="soon"] { border-color: var(--color-accent); }
@@ -55,7 +55,7 @@
 .turn[data-turn="soon"] .turn-label { font-size: min(52px, 18cqi); color: var(--color-accent); animation: turn-pop 0.25s ease-out; }
 @keyframes turn-pop { from { transform: scale(1.35); opacity: 0.5; } to { transform: scale(1); opacity: 1; } }
 /* The player's turn: the whole box lights up */
-.turn[data-turn="you"] { background: var(--color-accent); border-color: var(--color-accent); box-shadow: 0 0 32px rgb(255 106 26 / 0.35); }
+.turn[data-turn="you"] { background: var(--color-accent); border-color: var(--color-accent); }
 .turn[data-turn="you"] .turn-kicker, .turn[data-turn="you"] .turn-label { color: var(--color-accent-ink); }
 .turn[data-turn="idle"] .turn-label { font-size: min(28px, 10cqi); }
 .turn-kicker { white-space: nowrap; font-size: min(12px, 4.5cqi); }
@@ -104,19 +104,19 @@
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spinner { animation-duration: 3s; } }
 .loading-title { font-size: 15px; color: var(--color-ink); }
-.loading-timer { font-family: var(--font-mono); font-size: 24px; font-weight: 600; color: var(--color-accent); }
+.loading-timer { font-size: 24px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--color-ink); }
 .loading-note { font-size: 12px; color: var(--color-muted); max-width: 36em; }
 .loading-note:empty { display: none; }  /* no subtext: just the title and the timer */
 /* 3-2-1 countdown before the backing track starts */
 .countdown {
   position: fixed; inset: 0; z-index: 10;
   display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
-  background: rgba(14, 16, 19, 0.82);
+  background: rgba(11, 11, 12, 0.86);
   cursor: pointer;
 }
 .countdown[hidden] { display: none; }
 .countdown-number {
-  font-family: var(--font-mono); font-weight: 700; font-size: 160px; line-height: 1;
+  font-weight: 600; font-size: 160px; line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums;
   color: var(--color-accent);
   animation: count-pop 1s ease-out;
 }
@@ -146,8 +146,8 @@
 .finish.ready { background: var(--color-accent); color: var(--color-accent-ink); border-color: transparent; }
 .status { margin: 0; text-align: center; color: var(--color-muted); font-size: 14px; }
 .status.error { color: var(--color-ink); }
-.status a { color: var(--color-accent); }
-.clock { font-family: var(--font-mono); color: var(--color-muted); font-size: 14px; }
+.status a { color: var(--color-ink); text-underline-offset: 3px; }
+.clock { font-variant-numeric: tabular-nums; color: var(--color-muted); font-size: 14px; }
 .mic {
   margin: -8px 0 0; font-size: 13px; color: var(--color-muted);
   display: flex; align-items: center; justify-content: center; gap: 6px;
@@ -178,7 +178,7 @@
 .loop-info code { font-family: var(--font-mono); }
 
 /* Now playing: artist, genre, key, BPM of the current loop, and what comes next */
-.now-next { margin: 0; font-size: 13px; color: var(--color-accent); text-align: right; }
+.now-next { margin: 0; font-size: 13px; color: var(--color-ink); text-align: right; }
 .now-next[hidden] { display: none; }
 
 /* Next section (live transition) form */

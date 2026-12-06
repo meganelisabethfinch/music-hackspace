@@ -6,7 +6,8 @@ import { AnalysingBadge } from "./SampleBadge";
 import { Skeleton } from "./Skeleton";
 
 const W = 1000, H = 420, M = 70, STEP_MS = 800;
-export const KIND_COLOUR: Record<string, string> = { mirror: "#7fb2ff", stretch: "#ff6a1a", foil: "#c99bff" };
+// Palette neutrals: the markers are named on the map, so orange stays for the hero and "You" (DESIGN.md, One Signal).
+export const KIND_COLOUR: Record<string, string> = { mirror: "#f2efe9", stretch: "#b9b5ad", foil: "#8f8b84" };
 
 type Label = { x: number; y: number; text: string; anchor: "start" | "middle" | "end" };
 type Layout = {
@@ -106,7 +107,7 @@ export function PathToHero({ analysis, people, jams, onJam }: {
 
   const goal = story?.goal ?? [];
   return (
-    <section aria-labelledby="path-title" className="rounded-panel border border-line bg-panel p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+    <section aria-labelledby="path-title" className="rounded-panel border border-line bg-panel p-5">
       <header>
         <div>
           <h2 id="path-title" className="m-0 text-base font-semibold">Your path to {J.hero}</h2>
@@ -119,12 +120,12 @@ export function PathToHero({ analysis, people, jams, onJam }: {
       {story && (
         <div className="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-4 max-[700px]:grid-cols-1">
           <div className="rounded-panel border border-line bg-panel-2 px-3.5 py-2.5 text-[15px]">
-            <span className="block font-mono text-[11px] uppercase text-muted">You played</span>
+            <span className="block text-xs text-muted">You played</span>
             <b className="font-semibold">{joinAnd(story.you) || "a few notes"}</b>
           </div>
           <span aria-hidden className="text-xl text-muted max-[700px]:hidden">→</span>
           <div className="rounded-panel border border-accent bg-panel-2 px-3.5 py-2.5 text-[15px]">
-            <span className="block font-mono text-[11px] uppercase text-muted">{J.hero} plays</span>
+            <span className="block text-xs text-muted">{J.hero} plays</span>
             <b className="font-semibold text-accent">{joinAnd(goal)}</b>
           </div>
         </div>
@@ -135,21 +136,16 @@ export function PathToHero({ analysis, people, jams, onJam }: {
              aria-label={`Your path from how you play today to ${J.hero}`}>
           <defs>
             <linearGradient id="path-grad" x1="0" x2="1">
-              <stop offset="0" stopColor="#99a2ad" /><stop offset="1" stopColor="#ff6a1a" />
+              <stop offset="0" stopColor="#8f8b84" /><stop offset="1" stopColor="#ff6a1a" />
             </linearGradient>
-            <filter id="path-glow">
-              <feGaussianBlur stdDeviation="4" result="b" />
-              <feMerge><feMergeNode in="b" /><feMergeNode in="SourceGraphic" /></feMerge>
-            </filter>
           </defs>
           {map.background.map((b, i) => (
             <g key={i}>
-              <circle cx={b.x} cy={b.y} r={2.6} fill="#2a3038" />
-              {b.label && <text x={b.label.x} y={b.label.y} fontSize={11} fill="#4b535e" style={halo}>{b.label.text}</text>}
+              <circle cx={b.x} cy={b.y} r={2.6} fill="#2a2a2c" />
+              {b.label && <text x={b.label.x} y={b.label.y} fontSize={11} fill="#5d5a55" style={halo}>{b.label.text}</text>}
             </g>
           ))}
-          <path ref={lineRef} d={map.line} fill="none" stroke="url(#path-grad)" strokeWidth={4} strokeLinecap="round"
-                filter="url(#path-glow)" />
+          <path ref={lineRef} d={map.line} fill="none" stroke="url(#path-grad)" strokeWidth={4} strokeLinecap="round" />
           {map.marks.map((m, i) => (
             <g key={i}>
               <circle cx={m.x} cy={m.y} r={7} fill="none" stroke={m.colour} strokeWidth={2} />
@@ -158,15 +154,15 @@ export function PathToHero({ analysis, people, jams, onJam }: {
           ))}
           {map.stops.map((s, i) => (
             <g key={i} style={{ opacity: i < shown ? 1 : 0, transition: "opacity .5s" }}>
-              <circle cx={s.x} cy={s.y} r={s.hero ? 13 : 9} fill={s.hero ? "#ff6a1a" : "#e6e8eb"} stroke="#15181c" strokeWidth={3} />
-              <text x={s.x} y={s.y + 4} textAnchor="middle" fontSize={s.hero ? 12 : 10} fontWeight={700} fill="#15181c">{s.hero ? "★" : i + 1}</text>
+              <circle cx={s.x} cy={s.y} r={s.hero ? 13 : 9} fill={s.hero ? "#ff6a1a" : "#f2efe9"} stroke="#121214" strokeWidth={3} />
+              <text x={s.x} y={s.y + 4} textAnchor="middle" fontSize={s.hero ? 12 : 10} fontWeight={700} fill="#121214">{s.hero ? "" : i + 1}</text>
               <text x={s.label.x} y={s.label.y} textAnchor="middle" fontSize={s.hero ? 16 : 14} fontWeight={600}
-                    fill={s.hero ? "#ff6a1a" : "#e6e8eb"} style={halo}>{s.label.text}</text>
+                    fill={s.hero ? "#ff6a1a" : "#f2efe9"} style={halo}>{s.label.text}</text>
             </g>
           ))}
-          <circle cx={map.you[0]} cy={map.you[1]} r={7} fill="none" stroke="#e6e8eb" strokeWidth={2} className="animate-ping [transform-box:fill-box] [transform-origin:center]" />
-          <circle cx={map.you[0]} cy={map.you[1]} r={8} fill="#e6e8eb" />
-          <text x={map.you[0]} y={map.you[1] - 18} textAnchor="middle" fontSize={14} fontWeight={700} fill="#e6e8eb" style={halo}>YOU</text>
+          <circle cx={map.you[0]} cy={map.you[1]} r={7} fill="none" stroke="#f2efe9" strokeWidth={2} className="animate-ping [transform-box:fill-box] [transform-origin:center]" />
+          <circle cx={map.you[0]} cy={map.you[1]} r={8} fill="#f2efe9" />
+          <text x={map.you[0]} y={map.you[1] - 18} textAnchor="middle" fontSize={14} fontWeight={700} fill="#f2efe9" style={halo}>You</text>
         </svg>
       )}
 
@@ -176,7 +172,7 @@ export function PathToHero({ analysis, people, jams, onJam }: {
           return (
             <li key={s.name}
                 className={`flex flex-col gap-1.5 rounded-panel border bg-panel-2 p-3 transition-opacity duration-500 ${i < shown ? "opacity-100" : "opacity-35"} ${s.is_hero ? "border-accent" : "border-line"}`}>
-              <span className="font-mono text-[11px] uppercase text-muted">{s.is_hero ? "your hero" : `jam ${i + 1}`}</span>
+              <span className="text-xs text-muted">{s.is_hero ? "Your hero" : `Jam ${i + 1}`}</span>
               <span className="font-semibold">{s.is_hero ? s.name : p?.name}</span>
               {!s.is_hero && p && <span className="text-xs text-muted">{p.instrument} · {p.distance} · plays like <b className="font-medium text-ink">{s.name}</b></span>}
               {st && <StepLine step={st} hero={s.is_hero} goal={goal} />}
@@ -190,7 +186,7 @@ export function PathToHero({ analysis, people, jams, onJam }: {
 }
 
 function StepLine({ step, hero, goal }: { step: { keep?: string; add?: string; first: boolean }; hero: boolean; goal: string[] }) {
-  const b = (t: string) => <b className="font-semibold text-accent">{t}</b>;
+  const b = (t: string) => <b className="font-semibold text-ink">{t}</b>;
   let body;
   if (hero) {
     const g = goal.slice(0, 2);
@@ -208,12 +204,12 @@ function StepLine({ step, hero, goal }: { step: { keep?: string; add?: string; f
 // analysis decides whether there is a path, so if it finds none this goes away).
 export function PathSkeleton({ hero }: { hero: string }) {
   return (
-    <section aria-labelledby="path-title" aria-busy className="rounded-panel border border-line bg-panel p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+    <section aria-labelledby="path-title" aria-busy className="rounded-panel border border-line bg-panel p-5">
       <header className="flex items-center justify-between gap-3">
         <h2 id="path-title" className="m-0 text-base font-semibold">Your path to {hero}</h2>
         <AnalysingBadge />
       </header>
-      <Skeleton className="mt-2 h-3.5 w-1/2 rounded-sm" />
+      <Skeleton className="mt-2 h-3.5 w-1/2 rounded-xs" />
       <div className="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-4 max-[700px]:grid-cols-1">
         <Skeleton className="h-14 rounded-panel" />
         <span aria-hidden className="text-xl text-line-strong max-[700px]:hidden">→</span>
