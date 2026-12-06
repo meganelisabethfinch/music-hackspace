@@ -35,10 +35,11 @@ _registry_lock = threading.Lock()
 
 
 class LiveTake:
-    def __init__(self, sample_rate: int, instrument: str | None, separate: bool):
+    def __init__(self, sample_rate: int, instrument: str | None, separate: bool, transcribe: bool = True):
         self.id = uuid.uuid4().hex
         self.sr, self.instrument, self.separate = int(sample_rate), instrument, separate
         self.requested_separate = separate  # self.separate goes off if Demucs turns out to be unavailable
+        self.transcribe = transcribe        # off: the audio is only kept (for the take), not processed
         self.chunks: list[np.ndarray] = []  # int16, as received
         self.length = 0                     # samples received
         self.next_seq = 0
@@ -64,7 +65,7 @@ class LiveTake:
             self.length += len(samples)
             self.next_seq += 1
         self.touched = time.time()
-        if self.length - self.done >= (SEGMENT + CONTEXT) * self.sr and not self._busy():
+        if self.transcribe and self.length - self.done >= (SEGMENT + CONTEXT) * self.sr and not self._busy():
             self.worker = threading.Thread(target=self._catch_up, daemon=True)
             self.worker.start()
         return True
@@ -166,12 +167,12 @@ def join_across(heard: list[tuple[str, Note]], boundaries: list[float]) -> list[
     return out
 
 
-def create(sample_rate: int, instrument: str | None, separate: bool) -> LiveTake:
+def create(sample_rate: int, instrument: str | None, separate: bool, transcribe: bool = True) -> LiveTake:
     now = time.time()
     with _registry_lock:
         for k in [k for k, t in _takes.items() if now - t.touched > KEEP]:
             del _takes[k]
-        take = LiveTake(sample_rate, instrument, separate)
+        take = LiveTake(sample_rate, instrument, separate, transcribe)
         _takes[take.id] = take
     return take
 

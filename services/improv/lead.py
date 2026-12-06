@@ -65,6 +65,18 @@ def _model():
     return TranscriptionModel.load_model(weights)  # its config.json sits next to it
 
 
+@lru_cache(maxsize=1)
+def downloaded() -> bool:
+    """The weights are in the Hugging Face cache (a file check: nothing is loaded)."""
+    try:
+        from huggingface_hub import hf_hub_download
+
+        hf_hub_download(REPO, "model.safetensors", local_files_only=True)
+        return True
+    except Exception:
+        return False
+
+
 def available() -> bool:
     try:
         _model()

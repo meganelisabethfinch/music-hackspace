@@ -366,3 +366,10 @@ def test_analyse_end_to_end(client, tmp_path):
     assert res["settings"]["scale"] == "dorian"
     assert {"tag": "saxophone", "source": "instrument"}.items() <= next(
         t for t in res["your_style"]["tags"] if t["tag"] == "saxophone").items()
+
+    client.set_cookie("analysis_transcription", "off")  # the site menu: no transcription, so no notes to measure
+    with open(take, "rb") as fh:
+        off = client.post("/api/analyse", content_type="multipart/form-data", data={
+            "audio": (fh, "take.wav"), "key": "D dorian", "tempo": "100", "instrument": "sax"}).get_json()
+    assert off["transcription"] is None and off["metrics"] is None and off["playback"] is None
+    assert off["you_sound_like"] and set(off["matches"]) == {"mirror", "stretch", "foil"}  # placed by sound alone

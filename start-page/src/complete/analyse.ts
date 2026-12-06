@@ -37,8 +37,9 @@ export type Playback = {
 
 export type Analysis = {
   settings: { key: string; scale: string; tempo: number };
-  metrics?: Record<string, number | null>;
-  playback?: Playback; // services/improv/quality.py, by the names in app.py SESSION_METRICS
+  // services/improv/quality.py, by the names in app.py SESSION_METRICS; null without transcription
+  metrics?: Record<string, number | null> | null;
+  playback?: Playback | null;
   your_style: { tags: { tag: string; weight: number; source: string }[]; features?: Record<string, number> };
   you_sound_like: ArtistMatch[];
   matches: Matches;

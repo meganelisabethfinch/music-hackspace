@@ -29,6 +29,7 @@ export type PageData = {
   metrics: MetricInfo[];
   replayUrl: string | null;
   startUrl: string;
+  transcription?: boolean; // the take is transcribed (site menu): without it there are no metrics to show
 };
 
 // ---- Results: the shapes the real data will have ----------------------------------------------------------

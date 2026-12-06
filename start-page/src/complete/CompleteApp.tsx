@@ -59,6 +59,7 @@ export default function CompleteApp({ data }: { data: PageData }) {
         <SummaryPanel data={data} state={panel}
                       summary={analysis ? playedSummary(analysis, data.metrics) : PLACEHOLDER_SUMMARY}
                       metrics={data.metrics}
+                      played={data.transcription !== false && !(analysis && !analysis.metrics)}
                       player={analysis?.playback && recording && (
                         <TakePlayer take={recording} backing={heardBacking(data.session.file)} playback={analysis.playback}
                                     seconds={analysis.takeSeconds ?? null} tempo={data.session.tempo} />

@@ -51,7 +51,7 @@ def analyse_take(audio_path: str, root: str = "C", mode: str = "major", tempo: f
                  instrument: str | None = None, grid_start: float | None = None, latency: float = 0.0,
                  debug: bool = False, hero: str | None = None, backing=None, separate: bool = False,
                  calls: list[tuple[float, float]] | None = None, loop_length: float | None = None,
-                 live=None) -> dict:
+                 live=None, transcribe: bool = True) -> dict:
     """Analyse one take and return the player's style, who they sound like, and their three matches.
 
     root/mode/tempo/artists/genres/instrument: as chosen on the start page.
@@ -66,6 +66,8 @@ def analyse_take(audio_path: str, root: str = "C", mode: str = "major", tempo: f
     calls/loop_length: call and response: the machine's calls ([start, end] in the backing loop, which is
                        loop_length s long). The take is transcribed whole; notes starting in a call are left out,
                        so only the player's answers are analysed (prepare.py).
+    transcribe: transcribe the lead instrument (MuScriptor, lead.py), for the features, metrics and playback. Off
+                (or without MuScriptor), the player is placed by their sound, instrument and chosen styles only.
     live: the take as processed while it was played (a live_take.LiveTake); used if it is this take, with these
           settings, so only its last seconds are left to separate and transcribe.
     """
@@ -75,7 +77,7 @@ def analyse_take(audio_path: str, root: str = "C", mode: str = "major", tempo: f
     if root not in PITCH_CLASS:  # the settings first: no point preparing the take for nothing
         raise AnalysisError(f"unknown root {root!r}")
     _scale(mode)
-    work, prep, heard = _from_live(live, audio_path, instrument, separate, calls, loop_length)
+    work, prep, heard = _from_live(live if transcribe else None, audio_path, instrument, separate, calls, loop_length)
     if work is None:
         try:
             work, prep = prepare_take(audio_path, instrument, separate, calls, loop_length)
@@ -83,7 +85,7 @@ def analyse_take(audio_path: str, root: str = "C", mode: str = "major", tempo: f
             raise AnalysisError(f"the recording could not be read ({e})") from e
     try:
         return _analyse(work, prep, root, mode, tempo, artists, genres, instrument, grid_start, latency, debug, hero,
-                        backing, heard)
+                        backing, heard, transcribe)
     finally:
         if work != audio_path:
             os.unlink(work)
@@ -98,7 +100,7 @@ def _from_live(live, audio_path, instrument, separate, calls, loop_length):
 
     from .prepare import call_regions
 
-    if live is None or live.instrument != instrument or live.requested_separate != separate:
+    if live is None or not live.transcribe or live.instrument != instrument or live.requested_separate != separate:
         return None, None, None
     try:
         if abs(sf.info(audio_path).duration - live.length / live.sr) > 0.05:
@@ -114,15 +116,43 @@ def _from_live(live, audio_path, instrument, separate, calls, loop_length):
     return work, prep, heard
 
 
+def _lead_part(audio_path, prep, instrument, heard, latency, tempo, grid_start, backing, notes_out):
+    """The lead's notes and what is measured from them: (notes, onsets, beats, transcription summary, grid_start,
+    duration). Raises lead.LeadUnavailable without MuScriptor."""
+    import librosa
+    import numpy as np
+
+    from . import features, lead, quality
+
+    notes, transcription, said = lead.lead_notes(audio_path, instrument, separated=prep["stem"] is not None,
+                                                 heard=heard)
+    transcription["while_playing"] = heard is not None
+    transcription["stem"] = prep["stem"]
+    notes_out.extend(said)
+    notes = [n for n in notes if not any(a <= n.start < b for a, b in prep["skipped"])]  # nothing from the calls
+    kept = features.clean_notes(notes)
+    if len(kept) < 4:
+        raise AnalysisError("not enough notes in the recording; play a little longer or closer to the mic")
+    onsets = quality.strokes(kept) - latency  # the lead's own note starts, a chord or strum as one
+    y, sr = librosa.load(audio_path, sr=22050)
+    duration = len(y) / sr
+    if grid_start is None and backing is not None:  # the take starts with the backing: its first beat
+        grid_start = float(backing.beats[0] % (60 / tempo)) if len(backing.beats) else 0.0
+    if grid_start is not None:
+        beats = np.arange(grid_start, duration + 60 / tempo, 60 / tempo)
+    else:
+        _, beats = librosa.beat.beat_track(y=y, sr=sr, start_bpm=tempo, units="time")
+    return kept, onsets, beats, transcription, grid_start, duration
+
+
 def _analyse(audio_path, prep, root, mode, tempo, artists, genres, instrument, grid_start, latency, debug, hero,
-             backing, heard=None) -> dict:
+             backing, heard=None, transcribe=True) -> dict:
     """analyse_take, on the prepared audio. prep: what prepare_take did."""
 
     import librosa
     import numpy as np
 
     from . import features, lead, matching, quality, sound
-    from .notes import transcribe
 
     if root not in PITCH_CLASS:
         raise AnalysisError(f"unknown root {root!r}")
@@ -130,39 +160,24 @@ def _analyse(audio_path, prep, root, mode, tempo, artists, genres, instrument, g
     notes_out: list[str] = list(prep["notes"])
     skipped = prep["skipped"]
 
-    # 1-2. notes and onsets: the lead instrument's part (MuScriptor), else every note in the recording (Basic Pitch)
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        try:
-            notes, transcription, said = lead.lead_notes(audio_path, instrument, separated=prep["stem"] is not None,
-                                                         heard=heard)
-            transcription["while_playing"] = heard is not None
-            notes_out.extend(said)
-        except lead.LeadUnavailable as e:
-            notes_out.append(f"lead transcription unavailable ({e}); used Basic Pitch on the whole recording")
-            notes, transcription = transcribe(audio_path), {"model": "basic-pitch"}
-        y, sr = librosa.load(audio_path, sr=22050)
-    notes = [n for n in notes if not any(a <= n.start < b for a, b in skipped)]  # nothing from the calls
-    transcription["stem"] = prep["stem"]
-    kept = features.clean_notes(notes)
-    if len(kept) < 4:
-        raise AnalysisError("not enough notes in the recording; play a little longer or closer to the mic")
-    if transcription["model"] == "basic-pitch":  # onsets from the audio (backing bleed included)
-        onsets = librosa.onset.onset_detect(y=y, sr=sr, units="time") - latency
-    else:  # the lead's own note starts, a chord or strum as one
-        onsets = quality.strokes(kept) - latency
-    if grid_start is None and backing is not None:  # the take starts with the backing: its first beat
-        beat = 60 / tempo
-        grid_start = float(backing.beats[0] % beat) if len(backing.beats) else 0.0
-    if grid_start is not None:
-        beat = 60 / tempo
-        beats = np.arange(grid_start, len(y) / sr + beat, beat)
+    # 1-3. the lead instrument's notes (MuScriptor) -> onsets, beats, features, note tags. Without transcription (off
+    # in the site menu, or MuScriptor not available) there are none: the player is placed by their sound alone, and
+    # there are no metrics or playback.
+    heard_notes = None
+    if transcribe:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            try:
+                heard_notes = _lead_part(audio_path, prep, instrument, heard, latency, tempo, grid_start, backing,
+                                         notes_out)
+            except lead.LeadUnavailable as e:
+                notes_out.append(f"transcription unavailable ({e}); placed by sound only")
+    if heard_notes is not None:
+        kept, onsets, beats, transcription, grid_start, duration = heard_notes
+        f = features.compute(kept, onsets, beats, PITCH_CLASS[root], scale, grid_is_real=grid_start is not None)
+        note_tags = features.to_tags(f)
     else:
-        _, beats = librosa.beat.beat_track(y=y, sr=sr, start_bpm=tempo, units="time")
-
-    # 3. features -> tags
-    f = features.compute(notes, onsets, beats, PITCH_CLASS[root], scale, grid_is_real=grid_start is not None)
-    note_tags = features.to_tags(f)
+        kept, transcription, f, note_tags = [], None, {}, {}
 
     # 4. sound tags, instrument hint, genre context from the chosen genres and artists
     clap_tags = sound.to_tags(sound.scores(audio_path))
@@ -196,10 +211,10 @@ def _analyse(audio_path, prep, root, mode, tempo, artists, genres, instrument, g
 
     result = {
         "settings": {"key": root, "scale": scale, "tempo": tempo, "genre_context": context,
-                     "beat_grid": "backing" if grid_start is not None else "estimated"},
+                     "beat_grid": None if not transcription else "backing" if grid_start is not None else "estimated"},
         "transcription": transcription,
-        "metrics": quality.compute(kept, onsets, beats, backing, skipped),
-        "playback": {**quality.playback(kept, backing), "skipped": skipped},
+        "metrics": quality.compute(kept, onsets, beats, backing, skipped) if transcription else None,
+        "playback": {**quality.playback(kept, backing), "skipped": skipped} if transcription else None,
         "your_style": {
             "tags": [{"tag": t, "weight": w, "source": src} for t, (w, src) in sorted(tags.items(), key=lambda kv: -kv[1][0])],
             "features": {k: (round(v, 3) if isinstance(v, float) else v) for k, v in f.items()},
@@ -218,24 +233,24 @@ def _analyse(audio_path, prep, root, mode, tempo, artists, genres, instrument, g
         else:
             result["journey"] = path
             result["map"] = journey.style_map(z, route, {m["i"]: k for k, (m, _) in picked.items()})
-    if debug:
+    if debug and transcription:
         result["debug"] = {
             "transcription": [{"start": round(n.start, 3), "end": round(n.end, 3), "pitch": n.pitch, "name": n.name,
                                "degree": (n.pitch - PITCH_CLASS[root]) % 12} for n in kept],
             "onsets": [round(float(t), 3) for t in onsets],
             "beats": [round(float(t), 3) for t in beats],
-            "duration": round(len(y) / sr, 3),
+            "duration": round(duration, 3),
         }
     return result
 
 
 def warm_up() -> None:
     """Load the models and WASABI data ahead of the first request (takes ~30-60 s the first time)."""
-    from . import journey, lead, matching, notes, sound
+    from . import journey, lead, matching, sound
 
     matching._encoder(); matching._rows(); matching.musical_graph(); matching.contrast_graph(); matching.genre_members()
     journey._cultural(); journey._facets()
-    notes._model(); sound._load()
+    sound._load()
     try:
         lead._model()
     except lead.LeadUnavailable as e:

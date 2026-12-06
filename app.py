@@ -50,6 +50,7 @@ ANALYSIS_OPTIONS = {
     "chords": ("Backing track info", "Chord estimation", "madmom"),
     "sections": ("Backing track info", "Sections", None),
     "stems": ("Player analysis", "Stem separation", "demucs"),
+    "transcription": ("Player analysis", "Transcription", "muscriptor"),
 }
 
 
@@ -58,9 +59,20 @@ def _stems_available() -> bool:
     return importlib.util.find_spec("demucs") is not None
 
 
+def _transcription_available() -> bool:
+    """MuScriptor installed and its model downloaded (bash scripts/download_muscriptor_model.sh). Without it there are
+    no notes, so no "How you played" on /complete."""
+    if importlib.util.find_spec("muscriptor") is None:
+        return False
+    from services.improv import lead
+
+    return lead.downloaded()
+
+
 def analysis_settings() -> dict:
     """{name: {"group", "label", "needs", "available", "on"}} for each option, for this request."""
-    available = {**harmony.available(), "sections": True, "stems": _stems_available()}
+    available = {**harmony.available(), "sections": True, "stems": _stems_available(),
+                 "transcription": _transcription_available()}
     return {name: {"group": group, "label": label, "needs": needs, "available": available[name],
                    "on": available[name] and request.cookies.get(f"analysis_{name}") != "off"}
             for name, (group, label, needs) in ANALYSIS_OPTIONS.items()}
@@ -109,7 +121,7 @@ NEXT_SECTION = {
 def preload_analysis() -> None:
     """Start loading the player-analysis models in the background (once), so /complete's analysis is quick. Skipped
     when the analysis dependencies are not installed."""
-    if importlib.util.find_spec("basic_pitch") is None:  # the analysis packages in requirements.txt not installed
+    if importlib.util.find_spec("transformers") is None:  # the analysis packages in requirements.txt not installed
         return
     from services import improv
 
@@ -199,6 +211,8 @@ def complete():
                     for m in sessions.metric_descriptions(list(SESSION_METRICS), instrument=instrument)],
         # The same settings again; with ?file= the session reuses its track instead of generating a new one.
         "replayUrl": url_for("session_page", **args) if args.get("file") or args.get("prompt") else None,
+        # Transcription on (site menu) and available: without notes there is nothing to measure, so no "How you played"
+        "transcription": analysis_settings()["transcription"]["on"],
         "startUrl": url_for("start"),
     }
     return render_template("complete.html", page=page)
@@ -540,7 +554,9 @@ def create_live_take():
     rate = int(data.get("sample_rate") or 0)
     if not 8000 <= rate <= 192000:
         return jsonify(error="sample_rate must be 8000-192000"), 400
-    take = live_take.create(rate, data.get("instrument") or None, separate=analysis_settings()["stems"]["on"])
+    settings = analysis_settings()
+    take = live_take.create(rate, data.get("instrument") or None, separate=settings["stems"]["on"],
+                            transcribe=settings["transcription"]["on"])
     return jsonify(id=take.id), 201
 
 
@@ -670,6 +686,7 @@ def analyse():
             hero=request.form.get("hero") or None,
             backing=_backing_field(),
             separate=analysis_settings()["stems"]["on"],
+            transcribe=analysis_settings()["transcription"]["on"],
             calls=calls,
             loop_length=loop_length,
             live=_live_field(),
