@@ -31,7 +31,7 @@ _BPM = re.compile(r"\b\d+(\.\d+)? BPM\b")
 
 @lru_cache(maxsize=1)
 def artist_tags() -> dict:
-    return json.loads(ARTISTS_JSON.read_text())
+    return json.loads(ARTISTS_JSON.read_text(encoding="utf-8"))
 
 
 def _instrument_keyword(instrument: str) -> Optional[str]:

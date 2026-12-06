@@ -3,6 +3,7 @@ python-dotenv>=1.0
 requests>=2.31
 numpy
 soundfile
+scipy         # EQ and filtering for live transitions (services/loops/dj_mix.py)
 sounddevice   # audio input/output for services/metrics/demo.py
 matplotlib    # live plots in services/metrics/demo.py
 pytest        # tests/ (python -m pytest tests)

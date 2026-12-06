@@ -12,8 +12,11 @@ The approach: A and B are both finished loops; we generate a transition that smo
    If A has sections, its last transition (back to A's first section) is replaced: A's audio stops where that
    transition starts and the new transition takes its place, so A1 -> [a1->a2] -> A2 -> [a2->b] -> B. A single
    loop has no transition of its own, so the transition comes after the whole of A.
-   Each join gets a FADE_SECONDS crossfade with the model's own render either side of the gap (it is continuous
-   across the gap's edges); transition_nofade.wav is the same clip with hard cuts, to compare by ear.
+   The model alone doesn't morph A into B (it picks one side and jumps to the other at a join), so at the same tempo
+   the transition is the model's gap laid over a beat-matched DJ mix of A and B (dj_mix.py): both joins are exact
+   loop continuations and the mix fills in wherever the model goes quiet. If the tempo changes, the beats don't line
+   up, so each join instead gets a FADE_SECONDS crossfade with the model's own render either side of the gap (it is
+   continuous across the gap's edges); transition_nofade.wav is that clip with hard cuts, to compare by ear.
 """
 import json
 import re
@@ -24,6 +27,7 @@ from typing import List, Optional
 
 import numpy as np
 
+from . import dj_mix
 from . import generate as gen
 from .prompts import INSTRUMENTS, tags_for
 from .types import Loop, LoopError, Region
@@ -242,19 +246,24 @@ def live_transition(data: dict, out_dir: Optional[Path] = None) -> LiveTransitio
     old_calls = [Region(r["start"], r["end"], tuple(r["bars"])) for r in meta.get("calls", [])]
     g_old = mix_scale(old_backing, old_mix, old_calls, sr)
     g_new = mix_scale(new_backing, new_mix, new_loop.calls, sr)
-    middle = out[:, context:context + gap] * np.linspace(g_old, g_new, gap, dtype=np.float32)
-    hard = np.concatenate([old_mix[:, :cut], middle, new_mix], axis=1)
-    clip = hard.copy()
-    f = min(gen._samples(gen.FADE_SECONDS, sr), gap, context)
-    ramp = np.linspace(0.0, 1.0, f, dtype=np.float32)
-    # Into the transition: the old mix's last f samples before the cut -> the model's render of them.
-    clip[:, cut - f:cut] = old_mix[:, cut - f:cut] * (1 - ramp) + out[:, context - f:context] * g_old * ramp
-    # Out of it: the model's render of the new loop's first f samples -> the new mix.
-    b = cut + gap
-    clip[:, b:b + f] = out[:, context + gap:context + gap + f] * g_new * (1 - ramp) + new_mix[:, :f] * ramp
     folder_new = Path(new_loop.mix_path).parent
+    if abs(new_spec.grid.bpm - old_spec.grid.bpm) <= 0.01:
+        heard = old_mix[:, :cut]  # A as heard, up to where the transition starts
+        middle = dj_mix.transition_middle(heard, new_mix, out, context, gap, old_spec.grid.bpm, g_old, g_new, sr)
+        clip = np.concatenate([heard, middle, new_mix], axis=1)
+    else:  # the beats of A and B don't line up: crossfade the model's own render in and out
+        middle = out[:, context:context + gap] * np.linspace(g_old, g_new, gap, dtype=np.float32)
+        hard = np.concatenate([old_mix[:, :cut], middle, new_mix], axis=1)
+        clip = hard.copy()
+        f = min(gen._samples(gen.FADE_SECONDS, sr), gap, context)
+        ramp = np.linspace(0.0, 1.0, f, dtype=np.float32)
+        # Into the transition: the old mix's last f samples before the cut -> the model's render of them.
+        clip[:, cut - f:cut] = old_mix[:, cut - f:cut] * (1 - ramp) + out[:, context - f:context] * g_old * ramp
+        # Out of it: the model's render of the new loop's first f samples -> the new mix.
+        b = cut + gap
+        clip[:, b:b + f] = out[:, context + gap:context + gap + f] * g_new * (1 - ramp) + new_mix[:, :f] * ramp
+        gen._save(folder_new / "transition_nofade.wav", np.clip(hard, -1.0, 1.0), sr)
     clip_path = gen._save(folder_new / "transition.wav", np.clip(clip, -1.0, 1.0), sr)
-    gen._save(folder_new / "transition_nofade.wav", np.clip(hard, -1.0, 1.0), sr)
 
     result = LiveTransition(prev_id, new_loop, clip_path, old_seconds, region, prompt,
                             warnings=warnings + new_loop.warnings, timings=timings, replaced=replaced)
