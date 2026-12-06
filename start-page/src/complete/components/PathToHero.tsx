@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Persona } from "../data";
 import { joinAnd, pathStory, type Analysis } from "../analyse";
 import { JamButton, type Jams } from "./JamDialog";
+import { AnalysingBadge } from "./SampleBadge";
+import { Skeleton } from "./Skeleton";
 
 const W = 1000, H = 420, M = 70, STEP_MS = 800;
 export const KIND_COLOUR: Record<string, string> = { mirror: "#7fb2ff", stretch: "#ff6a1a", foil: "#c99bff" };
@@ -200,4 +202,27 @@ function StepLine({ step, hero, goal }: { step: { keep?: string; add?: string; f
     body = <>{from}{add}</>;
   }
   return <p className="m-0 mb-1 text-[13px] leading-snug text-muted">{body}</p>;
+}
+
+// While the take is analysed: the path panel's shape, empty (the hero is known from the session's settings; the
+// analysis decides whether there is a path, so if it finds none this goes away).
+export function PathSkeleton({ hero }: { hero: string }) {
+  return (
+    <section aria-labelledby="path-title" aria-busy className="rounded-panel border border-line bg-panel p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+      <header className="flex items-center justify-between gap-3">
+        <h2 id="path-title" className="m-0 text-base font-semibold">Your path to {hero}</h2>
+        <AnalysingBadge />
+      </header>
+      <Skeleton className="mt-2 h-3.5 w-1/2 rounded-sm" />
+      <div className="mt-4 grid grid-cols-[1fr_auto_1fr] items-center gap-4 max-[700px]:grid-cols-1">
+        <Skeleton className="h-14 rounded-panel" />
+        <span aria-hidden className="text-xl text-line-strong max-[700px]:hidden">→</span>
+        <Skeleton className="h-14 rounded-panel" />
+      </div>
+      <Skeleton className="mt-4 rounded-panel" style={{ aspectRatio: `${W} / ${H}` }} />
+      <ol className="m-0 mt-3 grid list-none auto-cols-[minmax(150px,1fr)] grid-flow-col gap-2.5 overflow-x-auto p-0">
+        {[0, 1, 2, 3].map(i => <li key={i}><Skeleton className="h-28 rounded-panel" /></li>)}
+      </ol>
+    </section>
+  );
 }

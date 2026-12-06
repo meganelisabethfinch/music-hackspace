@@ -1,7 +1,7 @@
 // Who to jam with next: the session's recording -> POST /api/analyse (docs/player-analysis.md) -> who the player
 // sounds like, three players to jam with, and the path to their hero. Players near you are simulated: each one
 // stands in for a WASABI artist (Persona, see data.ts). No React here; the only I/O is fetch.
-import type { ArtistMatch, Matches, Persona, SessionSettings } from "./data";
+import type { ArtistMatch, Matches, MetricInfo, Persona, SessionSettings, SessionSummary } from "./data";
 
 // ---- The session's recording ------------------------------------------------------------------------------
 
@@ -22,11 +22,12 @@ export type Step = { name: string; learn: Learn[]; tags: string[]; is_hero: bool
 export type MapPoint = { name: string; kind: string; x: number; y: number; popularity?: number };
 export type Analysis = {
   settings: { key: string; scale: string; tempo: number };
-  your_style: { tags: { tag: string; weight: number; source: string }[] };
+  your_style: { tags: { tag: string; weight: number; source: string }[]; features?: Record<string, number> };
   you_sound_like: ArtistMatch[];
   matches: Matches;
   journey?: { hero: string; steps: Step[] } | null;
   map?: { points: MapPoint[] } | null;
+  takeSeconds?: number | null; // not from the API: the length of the take that was sent (see analyseSession)
 };
 
 /** The form /api/analyse reads: the session's settings, and its first artist as the hero. */
@@ -41,14 +42,52 @@ export function analyseForm(take: Blob, s: SessionSettings): FormData {
   return form;
 }
 
+/** Seconds of audio in a PCM WAV (from its header: data bytes / bytes per second); null if it isn't one. */
+export function wavSeconds(header: ArrayBuffer, size: number): number | null {
+  const v = new DataView(header);
+  if (v.byteLength < 44 || v.getUint32(0, false) !== 0x52494646 || v.getUint32(8, false) !== 0x57415645) return null;
+  const byteRate = v.getUint32(28, true);
+  return byteRate ? Math.max(0, size - 44) / byteRate : null;
+}
+
 export async function analyseSession(url: string, s: SessionSettings): Promise<Analysis> {
   const audio = await fetch(url);
   if (!audio.ok) throw new Error("the session's recording could not be loaded");
-  const r = await fetch("/api/analyse", { method: "POST", body: analyseForm(await audio.blob(), s) });
+  const take = await audio.blob();
+  const r = await fetch("/api/analyse", { method: "POST", body: analyseForm(take, s) });
   const body = await r.json().catch(() => ({}));
   if (r.status === 503) throw new Error("the analysis isn't set up on this server (see docs/player-analysis.md)");
   if (!r.ok) throw new Error(body.error ?? `the server answered ${r.status}`);
-  return body as Analysis;
+  return { ...body, takeSeconds: wavSeconds(await take.slice(0, 44).arrayBuffer(), take.size) } as Analysis;
+}
+
+// ---- How you played: the take's measurements (your_style.features, services/improv/features.py) -----------
+
+const metric = (name: string, label: string, ends: [string, string], range: [number, number],
+                display?: "percent"): MetricInfo => ({ name, label, ends, range, expertRange: null, expertSource: null, display });
+
+/** The tiles the summary shows for an analysed take, in order. */
+export const PLAYED_METRICS: MetricInfo[] = [
+  metric("in_key", "Notes in the key", ["outside", "in the key"], [0, 1], "percent"),
+  metric("note_density", "Notes per second", ["sparse", "busy"], [0, 10]),
+  metric("space", "Space between notes", ["packed", "spacious"], [0, 1], "percent"),
+  metric("swing", "Swing feel", ["straight", "heavy swing"], [1, 3]),
+];
+
+/** Each tile's value from the features (null where the take had too few notes to measure it), as a summary. */
+export function playedSummary(a: Analysis): SessionSummary {
+  const f = a.your_style.features ?? {};
+  const one = (v: number | undefined) => (typeof v === "number" && Number.isFinite(v) ? { mean: v, curve: [] } : null);
+  return {
+    playedSeconds: a.takeSeconds ?? null,
+    trackSeconds: a.takeSeconds ?? 0,
+    metrics: {
+      in_key: one(f.outside_share == null ? undefined : 1 - f.outside_share),
+      note_density: one(f.density),
+      space: one(f.space),
+      swing: one(f.swing_ratio),
+    },
+  };
 }
 
 // ---- Players near you (simulated) -------------------------------------------------------------------------
