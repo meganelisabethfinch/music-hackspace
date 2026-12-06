@@ -75,14 +75,15 @@ def playback(notes: list[Note], backing=None) -> dict:
     in backing time; the backing loops every `length` seconds)."""
     chords, length = [], None
     if backing is not None and any(c is not None for c in backing.chords):
-        length = len(backing.chords) * backing.segment
+        length = backing.duration
         for i, c in enumerate(backing.chords):
             if c is None:
                 continue
+            end = round(min((i + 1) * backing.segment, length), 3)
             if chords and chords[-1][2] == c.name and abs(chords[-1][1] - i * backing.segment) < 1e-6:
-                chords[-1][1] = round((i + 1) * backing.segment, 3)
+                chords[-1][1] = end
             else:
-                chords.append([round(i * backing.segment, 3), round((i + 1) * backing.segment, 3), c.name])
+                chords.append([round(i * backing.segment, 3), end, c.name])
     out = []
     for n in notes:
         c = backing.chord_at(n.start % length) if length else None
@@ -104,7 +105,7 @@ def compute(notes: list[Note], onsets: np.ndarray, beats: np.ndarray, backing=No
     out["swing"] = swing(np.sort(onsets), np.asarray(beats))
     chords = [c for c in getattr(backing, "chords", []) if c is not None]
     if chords:
-        length = len(backing.chords) * backing.segment
+        length = backing.duration
         chord_at = lambda t: backing.chord_at(t % length)
 
         # each note is judged against the chord at its start; notes over silence in the backing are left out
@@ -116,10 +117,12 @@ def compute(notes: list[Note], onsets: np.ndarray, beats: np.ndarray, backing=No
 
         # chord_tones_spread: the chord-tone share of each bar (4 beats), then its std
         beat = float(np.median(np.diff(beats))) if len(beats) > 1 else 0.5
-        bar, shares = 4 * beat, []
-        t0 = float(beats[0]) if len(beats) else 0.0
-        for k in range(int((notes[-1].end - t0) // bar) + 1):
-            lo, hi = t0 + k * bar, t0 + (k + 1) * bar
+        shares = []
+        boundaries = backing.repeat_times(backing.downbeats, notes[-1].end)
+        if not len(boundaries):
+            t0 = float(beats[0]) if len(beats) else 0.0
+            boundaries = t0 + 4 * beat * np.arange(int((notes[-1].end - t0) // (4 * beat)) + 2)
+        for lo, hi in zip(boundaries, boundaries[1:]):
             in_bar = [n for n in under if n.start < hi and n.end > lo]
             if len(in_bar) >= MIN_PER_VALUE:
                 shares.append(_share(in_bar, on_tone, lo, hi))

@@ -82,12 +82,24 @@ class BackingTrack:
     seconds, beat times in seconds, and the key as (tonic pitch class, "major" | "minor")."""
 
     def __init__(self, chords: List[Optional[Chord]], segment: float, chroma: Optional[np.ndarray] = None,
-                 beats: Optional[np.ndarray] = None, key: Optional[Tuple[int, str]] = None):
+                 beats: Optional[np.ndarray] = None, key: Optional[Tuple[int, str]] = None,
+                 tracked_beats: Optional[np.ndarray] = None, downbeats: Optional[np.ndarray] = None,
+                 duration: Optional[float] = None):
         self.chords = chords
         self.segment = segment
         self.chroma = np.zeros((len(chords), 12)) if chroma is None else chroma
         self.beats = np.zeros(0) if beats is None else beats
         self.key = key
+        self.tracked_beats = np.zeros(0) if tracked_beats is None else tracked_beats
+        self.downbeats = np.zeros(0) if downbeats is None else downbeats
+        self.duration = len(chords) * segment if duration is None else duration
+
+    def repeat_times(self, times: np.ndarray, end: float) -> np.ndarray:
+        """Repeat backing timestamps through the end of the take, including the next boundary."""
+        if not self.duration or not len(times):
+            return np.zeros(0)
+        repeated = np.concatenate([times + i * self.duration for i in range(int(end / self.duration) + 2)])
+        return repeated[:np.searchsorted(repeated, end, side="right") + 1]
 
     def chord_at(self, time: float) -> Optional[Chord]:
         i = int(time / self.segment)

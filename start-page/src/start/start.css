@@ -155,9 +155,13 @@ html .mh-topbar { padding: 0 64px; }
 .ro-stepper button:focus-visible { outline: 2px solid var(--ro-accent); outline-offset: 2px; }
 .ro-stepper output { min-width: 72px; text-align: center; font-size: 22px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
 .ro-col .ro-note { margin-top: 0; }
+.ro-length { font-size: 22px; font-weight: 600; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.ro-stepper-row { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.ro-stepper-row .ro-inline-label { width: auto; }
+.ro-stepper-sm button { width: 28px; height: 28px; }
+.ro-stepper-sm output { min-width: 64px; font-size: 15px; font-weight: 500; letter-spacing: 0; }
 .ro-structure { margin-top: 18px; padding-top: 12px; border-top: 1px solid var(--ro-rule); display: flex; align-items: baseline; gap: 14px; font-size: 14px; }
 .ro-structure-text { color: var(--ro-ink); }
-.ro-structure-p { margin-top: 12px; display: flex; flex-direction: column; gap: 10px; }
 .ro-inline-label { font-size: 13px; color: var(--ro-muted); width: 96px; }
 input[type="range"]::-webkit-slider-thumb { width: 18px; height: 18px; margin-top: -7px; border-radius: 2px; background: var(--ro-ink); border: 0; }
 input[type="range"]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 2px; background: var(--ro-ink); border: 0; }

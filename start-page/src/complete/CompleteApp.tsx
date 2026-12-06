@@ -61,7 +61,7 @@ export default function CompleteApp({ data }: { data: PageData }) {
                       metrics={data.metrics}
                       played={data.transcription !== false && !(analysis && !analysis.metrics)}
                       player={analysis?.playback && recording && (
-                        <TakePlayer take={recording} backing={heardBacking(data.session.file)} playback={analysis.playback}
+                        <TakePlayer take={recording} backing={data.backingUrl ?? heardBacking(data.session.file)} playback={analysis.playback}
                                     seconds={analysis.takeSeconds ?? null} tempo={data.session.tempo} />
                       )} />
         <div className="grid grid-cols-2 items-start gap-6 max-[900px]:grid-cols-1">

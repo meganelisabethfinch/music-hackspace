@@ -57,6 +57,14 @@ function Sparkline({ info, stats, end }: { info: MetricInfo; stats: MetricStats;
   );
 }
 
+const missingMetricMessage: Record<string, string> = {
+  swing: "Play more to measure your swing feel.",
+  guide_voice_leading: "Play more to see how you lead into chord changes.",
+  chord_tones_spread: "Play more to measure your chord-tone consistency.",
+  chord_fit: "Play more to see how your notes fit the chords.",
+  note_density: "Play more to measure your notes per second.",
+};
+
 function StatTile({ info, stats, end }: { info: MetricInfo; stats: MetricStats | null; end: number }) {
   const verdict = stats && expertVerdict(stats.mean, info.expertRange);
   return (
@@ -77,7 +85,7 @@ function StatTile({ info, stats, end }: { info: MetricInfo; stats: MetricStats |
           {stats.curve.length > 0 && <Sparkline info={info} stats={stats} end={end} />}
         </>
       ) : (
-        <p className="m-0 text-sm text-muted">Not enough playing to measure this.</p>
+        <p className="m-0 text-sm text-muted">{missingMetricMessage[info.name] ?? "Play more to measure this."}</p>
       )}
     </div>
   );

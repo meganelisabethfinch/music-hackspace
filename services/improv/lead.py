@@ -6,7 +6,7 @@ lead part alone (its notes, and its note starts as the onsets) rather than the r
 
 The weights are gated (CC BY-NC 4.0) and loaded from the Hugging Face cache only; the app never downloads them
 (bash scripts/download_muscriptor_model.sh, once). Without the package or the weights, lead_notes() raises
-LeadUnavailable and the analysis falls back to Basic Pitch on the whole recording.
+LeadUnavailable and the analysis proceeds without transcribed notes.
 """
 
 from __future__ import annotations
@@ -135,7 +135,7 @@ def lead_notes(audio_path: str, instrument: str | None, separated: bool = False,
     audio is the player's stem alone (stems.py), so MuScriptor is told to expect only their instrument. heard: what
     MuScriptor heard, if it already ran (live_take.py, with the same conditioning).
 
-    Raises LeadUnavailable when MuScriptor can't run (the caller falls back to Basic Pitch).
+    Raises LeadUnavailable when MuScriptor can't run.
     """
     groups = conditioning(instrument, separated)
     if heard is None:

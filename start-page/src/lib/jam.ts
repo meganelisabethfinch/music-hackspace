@@ -150,7 +150,7 @@ export function anyTempo(seed: number): number {
   x = (x ^ (x >>> 16)) >>> 0;
   return ANY_TEMPO_MIN + (x % (ANY_TEMPO_MAX - ANY_TEMPO_MIN + 1));
 }
-export const SECTION_BARS = [8, 16, 32];
+export const SECTION_BARS = [8, 16, 24, 32];  // multiples of 8 (whole call-and-response exchanges at any trading length)
 export const LENGTHS = [0.5, 1, 1.5, 2, 3, 4, 5, 6];  // minutes
 export type Setting = "tempo" | "length" | "sections";
 

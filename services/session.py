@@ -39,18 +39,24 @@ def chord_of(label: str):
     return Chord(MADMOM_ROOTS[root], _QUALITY[label[len(root):]])
 
 
-def backing_with_chords(path: str) -> BackingTrack:
-    """backing_for, with madmom's chords (services/harmony.py: cleaner, and what /session shows) when madmom is
-    installed; else the chroma-template chords of backing.py, which change too often to judge a player by."""
+def backing_with_chords(path: str, found: Optional[list[dict]] = None, *,
+                        madmom_chords: bool = True, beat_info: Optional[dict] = None) -> BackingTrack:
+    """Build the backing grid with optional madmom chord labels, beat times and bar lines."""
     from services import harmony
 
     b = backing_for(path)
-    found = harmony.analyse(path)["chords"] if harmony.available()["chords"] else None
-    if not found:
-        return b
-    mids = (np.arange(len(b.chords)) + 0.5) * b.segment
-    chords = [next((chord_of(c["label"]) for c in found if c["start"] <= t < c["end"]), None) for t in mids]
-    return BackingTrack(chords, b.segment, b.chroma, beats=b.beats, key=b.key)
+    if found is None and madmom_chords and harmony.available()["chords"]:
+        found = harmony.analyse(path)["chords"]
+    chords = b.chords
+    if found:
+        mids = (np.arange(len(b.chords)) + 0.5) * b.segment
+        chords = [next((chord_of(c["label"]) for c in found if c["start"] <= t < c["end"]), None) for t in mids]
+    audio, sample_rate = read_mono(path)
+    duration = len(audio) / sample_rate
+    marks = [m for m in (beat_info or {}).get("beats", []) if 0 <= m["time"] < duration]
+    return BackingTrack(chords, b.segment, b.chroma, beats=b.beats, key=b.key, duration=duration,
+                        tracked_beats=np.unique([m["time"] for m in marks]),
+                        downbeats=np.unique([m["time"] for m in marks if m["beat"] == 1]))
 
 
 def waveform_peaks(path: str, start: float = 0.0, end: Optional[float] = None, per_second: int = 50) -> dict:

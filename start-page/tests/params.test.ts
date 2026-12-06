@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { initialState, reducer, sessionParams, promptSettings, INSTRUMENTS, INSTRUMENT_IDS, exchanges, exchangesNote, TRADING, DEFAULT_BARS, tradingNote, tradingSummary, startStatus, plan, anyTempo, lockedSetting, sectionsNote, sectionBarsUsed, type Action, type JamState } from "../src/lib/jam";
+import { initialState, reducer, sessionParams, promptSettings, INSTRUMENTS, INSTRUMENT_IDS, exchanges, exchangesNote, TRADING, DEFAULT_BARS, tradingNote, tradingSummary, startStatus, plan, anyTempo, lockedSetting, sectionsNote, sectionBarsUsed, SECTION_BARS, type Action, type JamState } from "../src/lib/jam";
 
 const run = (...actions: Action[]): JamState => actions.reduce(reducer, initialState);
 // The arithmetic tests below are written for 2 sections of 16 bars (the defaults are 1 section of 8 bars).
@@ -138,13 +138,19 @@ describe("tempo, length and sections", () => {
     expect(plan(s).error).toMatch(/needs 256 BPM/);
     expect(startStatus(s).disabled).toBe(true);
   });
-  it("only the length set: sections that fit at 100 BPM, then the tempo that makes it exact", () => {
-    const s = run16({ type: "sections", value: null }, { type: "length", value: 1 });
-    expect(plan(s)).toMatchObject({ sections: 2, tempo: 128, seconds: 60 });
+  it("only the length set: sections that fit at the picked tempo, then the tempo that makes it exact", () => {
+    const seen = new Set<number>();
+    for (let seed = 0; seed < 40; seed++) {
+      const s = { ...run16({ type: "sections", value: null }, { type: "length", value: 1 }), seed };
+      const fit = Math.round(anyTempo(seed) / 64);  // 16-bar sections (64 beats) in one minute at the picked tempo
+      expect(plan(s)).toMatchObject({ sections: fit, tempo: fit * 64, seconds: 60 });
+      seen.add(fit);
+    }
+    expect(seen).toEqual(new Set([1, 2]));  // both happen
   });
   it("every section length fits any trading: 4-bar trading in 8 bars is one exchange (4 bars call, 4 bars you)", () => {
     for (const bars of [1, 2, 4] as const)
-      for (const sectionBars of [8, 16, 32]) {
+      for (const sectionBars of SECTION_BARS) {  // every choice fits whole exchanges
         const s = run({ type: "sessionMode", value: "call" }, { type: "bars", value: bars }, { type: "sectionBars", value: sectionBars });
         expect(sectionBarsUsed(s)).toBe(sectionBars);
       }

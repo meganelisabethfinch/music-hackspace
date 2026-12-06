@@ -11,6 +11,7 @@ export type SessionSettings = {
   genres: string[];
   mode: string | null; // "play" (play along) or "call" (call and response)
   file?: string | null; // the backing track in audio/ (its chords and beats are used by the analysis)
+  saved?: string | null; // saved backing and its call regions
 };
 
 /** A metric the session can report (services/metrics), with how it is shown to a novice (app.py SESSION_METRICS). */
@@ -26,6 +27,7 @@ export type MetricInfo = {
 
 export type PageData = {
   session: SessionSettings;
+  backingUrl?: string | null;
   metrics: MetricInfo[];
   replayUrl: string | null;
   startUrl: string;

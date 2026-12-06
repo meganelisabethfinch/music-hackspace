@@ -136,12 +136,17 @@ def _lead_part(audio_path, prep, instrument, heard, latency, tempo, grid_start, 
     onsets = quality.strokes(kept) - latency  # the lead's own note starts, a chord or strum as one
     y, sr = librosa.load(audio_path, sr=22050)
     duration = len(y) / sr
-    if grid_start is None and backing is not None:  # the take starts with the backing: its first beat
-        grid_start = float(backing.beats[0] % (60 / tempo)) if len(backing.beats) else 0.0
-    if grid_start is not None:
-        beats = np.arange(grid_start, duration + 60 / tempo, 60 / tempo)
+    tracked = grid_start is None and backing is not None and len(backing.tracked_beats) >= 2
+    if tracked:
+        beats = backing.repeat_times(backing.tracked_beats, duration)
+        grid_start = float(beats[0])
     else:
-        _, beats = librosa.beat.beat_track(y=y, sr=sr, start_bpm=tempo, units="time")
+        if grid_start is None and backing is not None:
+            grid_start = float(backing.beats[0] % (60 / tempo)) if len(backing.beats) else 0.0
+        if grid_start is not None:
+            beats = np.arange(grid_start, duration + 60 / tempo, 60 / tempo)
+        else:
+            _, beats = librosa.beat.beat_track(y=y, sr=sr, start_bpm=tempo, units="time")
     return kept, onsets, beats, transcription, grid_start, duration
 
 
@@ -254,7 +259,7 @@ def warm_up() -> None:
     try:
         lead._model()
     except lead.LeadUnavailable as e:
-        logging.getLogger(__name__).warning("%s: the analysis will use Basic Pitch", e)
+        logging.getLogger(__name__).warning("%s: analysis will proceed without transcribed notes", e)
     _warm_stems()
     _warm_librosa()
 

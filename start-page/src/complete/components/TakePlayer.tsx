@@ -6,20 +6,20 @@ import type { Playback } from "../analyse";
 const PX = 90;     // pixels per second of the take
 const ROW = 6;     // pixels per semitone
 const STRIP = 20;  // the chord names along the top
+const MIC_PLAYBACK_GAIN = 3;
 
 /** The backing as it was heard: a generated loop's mix (backing + calls), else the file itself. */
 export const heardBacking = (file: string | null | undefined) =>
   file ? `/media/${file.replace(/\/backing\.wav$/, "/mix.wav")}` : null;
 
-export type Listen = "recording" | "mix" | "notes";
+export type Listen = "recording" | "notes";
 const LISTEN: { id: Listen; label: string }[] = [
   { id: "recording", label: "Your recording" },
-  { id: "mix", label: "With backing" },
   { id: "notes", label: "Transcription" },
 ];
 
-/** Volumes of the recording and the backing for the mixer's position (0 = recording only, 1 = backing only): both
- * full in the middle, each fading out towards the other end. */
+/** Volumes of what you hear of your playing (the recording or the synth) and of the backing for the mixer's position
+ * (0 = you only, 1 = backing only): both full in the middle, each fading out towards the other end. */
 export const mixVolumes = (m: number) => ({ recording: Math.min(1, 2 * (1 - m)), backing: Math.min(1, 2 * m) });
 
 const hz = (pitch: number) => 440 * 2 ** ((pitch - 69) / 12);
@@ -31,6 +31,9 @@ class NoteSynth {
   private ctx: AudioContext | null = null;
   private out: GainNode | null = null;
   private voices: OscillatorNode[] = [];
+  private volume = 1;
+
+  level(v: number) { this.volume = v; if (this.out) this.out.gain.value = 0.5 * v; }
 
   start(notes: Playback["notes"], from: number) {
     this.stop();
@@ -38,7 +41,7 @@ class NoteSynth {
       this.ctx = new AudioContext();
       const limiter = this.ctx.createDynamicsCompressor();  // chords add up: keep them from clipping
       this.out = this.ctx.createGain();
-      this.out.gain.value = 0.5;
+      this.out.gain.value = 0.5 * this.volume;
       this.out.connect(limiter).connect(this.ctx.destination);
     }
     const ctx = this.ctx, zero = ctx.currentTime + 0.03 - from;  // context time of take time 0
@@ -69,19 +72,21 @@ class NoteSynth {
   close() { this.stop(); void this.ctx?.close(); this.ctx = null; }
 }
 
-// The take, three ways: as recorded; with the backing looped under it in sync (the take started with the backing,
-// session.js) and a mixer between the two; or the transcribed notes on a synth. Below, the transcription as a piano
-// roll: notes on the chord's scale in the accent, the others hollow, the chords along the top, the calls of call and
-// response shaded (not analysed), a playhead that follows playback. Click the roll to jump there.
+// The take as recorded, or the transcribed notes on a synth; either one with the backing looped under it in sync (the
+// take started with the backing, session.js), with a mixer between the two. Below, the transcription as a piano
+// roll: notes on the chord's scale in the accent, the others hollow, and the chords along the top.
+// Click the roll to move the playhead.
 export function TakePlayer({ take, backing, playback, seconds, tempo }: {
   take: string; backing: string | null; playback: Playback; seconds: number | null; tempo: number | null;
 }) {
   const takeEl = useRef<HTMLAudioElement>(null), backEl = useRef<HTMLAudioElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const synth = useRef(new NoteSynth());
+  const micContext = useRef<AudioContext | null>(null);
   const [t, setT] = useState(0);
   const [playing, setPlaying] = useState(false);
-  const [listen, setListen] = useState<Listen>(backing ? "mix" : "recording");
+  const [listen, setListen] = useState<Listen>("recording");
+  const [withBacking, setWithBacking] = useState(Boolean(backing));
   const [mix, setMix] = useState(0.5);
   const [duration, setDuration] = useState(seconds ?? 0);
 
@@ -111,12 +116,14 @@ export function TakePlayer({ take, backing, playback, seconds, tempo }: {
     if (off > 0.06 && off < b.duration - 0.06) b.currentTime = want;
   };
 
-  // What each source plays in the chosen mode. The take always runs (it is the clock), muted for the transcription.
+  // What each source plays. The take always runs (it is the clock), muted for the transcription.
+  const mixing = withBacking && Boolean(backing);
   useEffect(() => {
-    const a = takeEl.current, b = backEl.current, v = mixVolumes(mix);
-    if (a) { a.muted = listen === "notes"; a.volume = listen === "mix" ? v.recording : 1; }
-    if (b) { b.muted = listen !== "mix"; b.volume = v.backing; }
-  }, [listen, mix]);
+    const a = takeEl.current, b = backEl.current, v = mixVolumes(mixing ? mix : 0);
+    if (a) { a.muted = listen === "notes"; a.volume = v.recording; }
+    if (b) { b.muted = !mixing; b.volume = v.backing; }
+    synth.current.level(v.recording);
+  }, [listen, mix, mixing]);
 
   // The synth follows the mode and the playhead: (re)scheduled from where the take is.
   useEffect(() => {
@@ -124,6 +131,7 @@ export function TakePlayer({ take, backing, playback, seconds, tempo }: {
     else synth.current.stop();
   }, [playing, listen, notes]);
   useEffect(() => () => synth.current.close(), []);
+  useEffect(() => () => { void micContext.current?.close(); }, []);
 
   useEffect(() => {
     if (!playing) return;
@@ -145,7 +153,17 @@ export function TakePlayer({ take, backing, playback, seconds, tempo }: {
     if (playing) { a.pause(); b?.pause(); setPlaying(false); return; }
     sync();
     try {
-      await Promise.all([a.play(), b?.play()]);
+      if (!micContext.current && typeof AudioContext !== "undefined") {
+        const ctx = new AudioContext();
+        const gain = ctx.createGain();
+        gain.gain.value = MIC_PLAYBACK_GAIN;
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -6;
+        compressor.ratio.value = 12;
+        ctx.createMediaElementSource(a).connect(gain).connect(compressor).connect(ctx.destination);
+        micContext.current = ctx;
+      }
+      await Promise.all([a.play(), b?.play(), micContext.current?.resume()]);
       setPlaying(true);
     } catch { a.pause(); b?.pause(); }
   };
@@ -168,7 +186,6 @@ export function TakePlayer({ take, backing, playback, seconds, tempo }: {
   };
 
   const fits = notes.filter(n => n[3] === true).length, judged = notes.filter(n => n[3] !== null).length;
-  const skipped = playback.skipped ?? [];
   return (
     <div className="mt-4 rounded-panel border border-line bg-panel-2 p-3.5">
       <audio ref={takeEl} src={take} preload="auto" onEnded={ended}
@@ -181,17 +198,23 @@ export function TakePlayer({ take, backing, playback, seconds, tempo }: {
         </LitButton>
         <span className="font-mono text-sm text-muted">{formatTime(t)} / {formatTime(duration)}</span>
         <div role="radiogroup" aria-label="Listen to" className="flex overflow-hidden rounded-control border border-line">
-          {LISTEN.filter(l => l.id !== "mix" || backing).map(l => (
+          {LISTEN.map(l => (
             <button key={l.id} type="button" role="radio" aria-checked={listen === l.id} onClick={() => setListen(l.id)}
                     className={`h-9 px-3 text-sm ${listen === l.id ? "bg-raised text-ink" : "text-muted hover:text-ink"}`}>
               {l.label}
             </button>
           ))}
         </div>
-        {listen === "mix" && backing && (
+        {backing && (
+          <button type="button" aria-pressed={withBacking} onClick={() => setWithBacking(w => !w)}
+                  className={`h-9 rounded-control border px-3 text-sm ${withBacking ? "border-ink bg-raised text-ink" : "border-line text-muted hover:text-ink"}`}>
+            {withBacking ? "Backing on" : "Backing off"}
+          </button>
+        )}
+        {mixing && (
           <label className="flex items-center gap-2 text-xs text-muted">
             You
-            <input type="range" min={0} max={1} step={0.01} value={mix} aria-label="Mix: your recording to the backing"
+            <input type="range" min={0} max={1} step={0.01} value={mix} aria-label="Mix: your playing to the backing"
                    onChange={e => setMix(+e.target.value)} className="w-28"
                    style={{ ["--fill" as string]: `${mix * 100}%` }} />
             Backing
@@ -200,15 +223,11 @@ export function TakePlayer({ take, backing, playback, seconds, tempo }: {
         <span className="ml-auto flex items-center gap-3 text-xs text-muted">
           <span className="flex items-center gap-1.5"><span className="inline-block h-2 w-3.5 rounded-[2px] bg-accent" />fits the chord</span>
           <span className="flex items-center gap-1.5"><span className="inline-block h-2 w-3.5 rounded-[2px] border border-ink" />outside it</span>
-          {skipped.length > 0 && <span className="flex items-center gap-1.5"><span className="inline-block h-2 w-3.5 rounded-[2px] bg-raised" />call (not analysed)</span>}
         </span>
       </div>
       <div ref={scroller} className="mt-3 overflow-x-auto rounded-sm bg-bg">
         <svg width={width} height={height} onClick={seek} className="block cursor-pointer" role="img"
              aria-label={`Your playing as notes: ${notes.length} notes${judged ? `, ${fits} of ${judged} on the chord's scale` : ""}`}>
-          {skipped.map(([s, e], i) => (
-            <rect key={i} x={s * PX} y={0} width={(e - s) * PX} height={height} className="fill-raised" opacity={0.6} />
-          ))}
           {bar && Array.from({ length: Math.ceil(duration / bar) }, (_, i) => (
             <line key={i} x1={i * bar * PX} x2={i * bar * PX} y1={STRIP} y2={height} className="stroke-line" />
           ))}

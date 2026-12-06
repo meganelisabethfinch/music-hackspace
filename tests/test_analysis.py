@@ -178,6 +178,24 @@ def test_quality_metrics_against_the_backing_chords():
     assert p["chords"] == [[0, 4, "Dm7"], [4, 8, "G7"]] and p["length"] == 8 and p["notes"][0] == [0, 0.15, 65, True]
 
 
+def test_player_analysis_uses_tracked_backing_beats(monkeypatch):
+    import librosa
+
+    from services.improv import lead
+    from services.improv.analyse import _lead_part
+    from services.metrics.backing import BackingTrack
+
+    notes = [Note(t, t + 0.15, 65, 1.0) for t in (0.15, 0.45, 0.63, 1.20)]
+    monkeypatch.setattr(lead, "lead_notes", lambda *args, **kwargs: (notes, {}, []))
+    monkeypatch.setattr(librosa, "load", lambda *args, **kwargs: (np.zeros(300), 100))
+    backing = BackingTrack([None] * 4, 0.5, tracked_beats=np.array([0.15, 0.63, 1.20]), duration=1.9)
+    args = ("take.wav", {"stem": None, "skipped": []}, "piano", None, 0, 120)
+    tracked = _lead_part(*args, None, backing, [])[2]
+    assert tracked[:6] == pytest.approx([0.15, 0.63, 1.20, 2.05, 2.53, 3.10])
+    explicit = _lead_part(*args, 0.0, backing, [])[2]
+    assert explicit[:3] == pytest.approx([0.0, 0.5, 1.0])
+
+
 def test_call_and_response_finds_the_calls_pass_after_pass():
     from services.improv.prepare import ANTICIPATE, call_regions
 

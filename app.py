@@ -193,6 +193,7 @@ def complete():
     preload_analysis()  # normally already done by /session; not if the server restarted since
     args = request.args
     instrument = args.get("instrument", "other").lower()
+    saved_track = saved_track_info(args["saved"]) if args.get("saved") else None
 
     def split(name):
         return [v for v in args.get(name, "").split(",") if v]
@@ -206,7 +207,9 @@ def complete():
             "genres": split("genres"),
             "mode": args.get("mode"),
             "file": args.get("file"),  # the backing track, for the chord-based metrics
+            "saved": saved_track["saved"] if saved_track else None,
         },
+        "backingUrl": saved_track["audioUrl"] if saved_track else None,
         "metrics": [{**m, **SESSION_METRICS[m["name"]]}
                     for m in sessions.metric_descriptions(list(SESSION_METRICS), instrument=instrument)],
         # The same settings again; with ?file= the session reuses its track instead of generating a new one.
@@ -632,15 +635,26 @@ def _calls_of(name):
         return [], None
 
 
-def _backing_field():
-    """The backing track the take was played over (form field `backing`: its file in audio/, as /session's ?file=),
-    analysed for its chords and beats (cached: /session started it when the track loaded); None if there's none."""
+def _backing_field(saved=None):
+    """Load chords and beats for the saved backing or the audio file supplied in the backing field."""
     name = request.form.get("backing")
-    path = safe_join(str(AUDIO_DIR), name) if name else None
+    if saved is not None:
+        path = SAVED_DIR / saved["id"] / saved["analysis_audio"]
+    else:
+        path = safe_join(str(AUDIO_DIR), name) if name else None
     if not path or not Path(path).is_file():
         return None
     try:
-        return sessions.backing_with_chords(path)
+        settings = analysis_settings()
+        chords_on, beats_on = settings["chords"]["on"], settings["beats"]["on"]
+        stored = saved["analysis"] if saved is not None else {}
+        path = str(path)
+        beat_info = None
+        if beats_on:
+            ranges = _analysis_ranges(saved)[1] if saved is not None else ()
+            beat_info = stored.get("beats") or harmony.beats(path, ranges)
+        return sessions.backing_with_chords(path, stored.get("chords") if chords_on else None,
+                                            madmom_chords=chords_on, beat_info=beat_info)
     except Exception:
         app.logger.exception("couldn't analyse the backing track %s", name)
         return None
@@ -667,7 +681,13 @@ def analyse():
         except ValueError as e:
             return jsonify(error=str(e)), 422
 
-    calls, loop_length = _calls_of(request.form.get("backing"))
+    saved_id = request.form.get("saved")
+    saved = _saved_or_404(saved_id) if saved_id else None
+    if saved is not None:
+        calls = [(c["start"], c["end"]) for c in saved.get("call_regions", [])]
+        loop_length = saved["seconds"] if calls else None
+    else:
+        calls, loop_length = _calls_of(request.form.get("backing"))
     suffix = Path(upload.filename).suffix.lower() or ".wav"
     with tempfile.NamedTemporaryFile(suffix=suffix, delete=False) as tmp:
         upload.save(tmp)
@@ -684,7 +704,7 @@ def analyse():
             latency=_float_field("latency", 0.0),
             debug=request.form.get("debug") in ("1", "true"),
             hero=request.form.get("hero") or None,
-            backing=_backing_field(),
+            backing=_backing_field(saved),
             separate=analysis_settings()["stems"]["on"],
             transcribe=analysis_settings()["transcription"]["on"],
             calls=calls,

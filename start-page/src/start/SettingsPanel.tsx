@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import {
   MAX_SECTIONS, ROOTS, SECTION_BARS, TEMPO_MAX, TEMPO_MIN, formatLength, lockedSetting, plan, sectionBarsUsed,
   type Action, type JamState, type Mode,
@@ -7,15 +7,32 @@ import { Word } from "./Row";
 
 const CREDITS_PER_GENERATION = 8;  // Stable Audio 3 on the Stability API, text-to-audio and inpaint alike
 
-// Key, tempo and length side by side, one control each; the values themselves are read on the line above. Sections
-// and section length (rarely needed) sit behind "Song structure". Any two of tempo, length and sections decide the
-// third (jam.ts plan), so the one they decide is disabled.
+// Key, tempo and length side by side; the values themselves are read on the line above. The length is the song
+// structure at your tempo: a stepper for the number of sections and one for each section's length, in 8-bar steps.
+// Any two of tempo, length and sections decide the third (jam.ts plan), so the one they decide is disabled.
 
 function Column({ label, labelId, children }: { label: string; labelId: string; children: ReactNode }) {
   return (
     <div className="ro-col" role="group" aria-labelledby={labelId}>
       <div id={labelId} className="ro-col-head">{label}</div>
       {children}
+    </div>
+  );
+}
+
+// A labelled − value + stepper.
+function Stepper({ label, id, value, less, more, onLess, onMore }: {
+  label: string; id: string; value: string; less: string; more: string;
+  onLess?: () => void; onMore?: () => void;
+}) {
+  return (
+    <div className="ro-stepper-row" role="group" aria-labelledby={id}>
+      <span id={id} className="ro-inline-label">{label}</span>
+      <div className="ro-stepper ro-stepper-sm">
+        <button type="button" aria-label={less} disabled={!onLess} onClick={onLess}><StepIcon /></button>
+        <output aria-live="polite">{value}</output>
+        <button type="button" aria-label={more} disabled={!onMore} onClick={onMore}><StepIcon plus /></button>
+      </div>
     </div>
   );
 }
@@ -29,7 +46,6 @@ function StepIcon({ plus }: { plus?: boolean }) {
 }
 
 export function SettingsPanel({ state, dispatch }: { state: JamState; dispatch: (a: Action) => void }) {
-  const [structureOpen, setStructureOpen] = useState(false);
   const p = plan(state);
   const locked = lockedSetting(state);
   const fill = ((Math.min(TEMPO_MAX, Math.max(TEMPO_MIN, p.tempo)) - TEMPO_MIN) / (TEMPO_MAX - TEMPO_MIN)) * 100;
@@ -42,6 +58,8 @@ export function SettingsPanel({ state, dispatch }: { state: JamState; dispatch: 
     if (state.length !== null) dispatch({ type: "length", value: null });  // a fixed length would bend the tempo
     dispatch({ type: "sections", value: n });
   };
+  const barStep = SECTION_BARS.indexOf(state.sectionBars);
+  const setBars = (i: number) => dispatch({ type: "sectionBars", value: SECTION_BARS[i] });
   const generations = p.sections === 1 ? 1 : 2 * p.sections;
   const cost = `${p.sections === 1 ? "1 section" : `${p.sections} sections`}, ${generations * CREDITS_PER_GENERATION} credits` +
     (state.sessionMode === "call" ? " plus the calls" : "");
@@ -75,13 +93,15 @@ export function SettingsPanel({ state, dispatch }: { state: JamState; dispatch: 
         </Column>
 
         <Column label="Length" labelId="length-l">
-          <div className="ro-stepper">
-            <button type="button" aria-label="Shorter: one section fewer" disabled={p.sections <= 1}
-              onClick={() => setSections(p.sections - 1)}><StepIcon /></button>
-            <output aria-live="polite">{formatLength(p.seconds)}</output>
-            <button type="button" aria-label="Longer: one section more" disabled={p.sections >= MAX_SECTIONS}
-              onClick={() => setSections(p.sections + 1)}><StepIcon plus /></button>
-          </div>
+          <output className="ro-length" aria-live="polite">{formatLength(p.seconds)}</output>
+          <Stepper label="Sections" id="sections-l" value={String(p.sections)}
+            less="One section fewer" more="One section more"
+            onLess={p.sections > 1 && locked !== "sections" ? () => setSections(p.sections - 1) : undefined}
+            onMore={p.sections < MAX_SECTIONS && locked !== "sections" ? () => setSections(p.sections + 1) : undefined} />
+          <Stepper label="Each section" id="bars-l" value={`${bars} bars`}
+            less="Shorter sections: 8 bars fewer" more="Longer sections: 8 bars more"
+            onLess={barStep > 0 ? () => setBars(barStep - 1) : undefined}
+            onMore={barStep >= 0 && barStep < SECTION_BARS.length - 1 ? () => setBars(barStep + 1) : undefined} />
           <p className="ro-note">{cost}. One pass; the session then loops.</p>
         </Column>
       </div>
@@ -89,31 +109,9 @@ export function SettingsPanel({ state, dispatch }: { state: JamState; dispatch: 
       <div className="ro-structure">
         <span className="ro-structure-text">
           Song structure: {p.sections === 1 ? "1 section" : `${p.sections} sections`} of {bars} bars, then it repeats.
+          {p.sections > 1 && " Each section is generated separately and joined with a transition."}
         </span>
-        <button type="button" className="ro-more" aria-expanded={structureOpen} aria-controls="structure-p"
-          onClick={() => setStructureOpen(o => !o)}>
-          {structureOpen ? "Done" : "Change"}
-        </button>
       </div>
-      {structureOpen && (
-        <div id="structure-p" className="ro-structure-p">
-          <div role="group" aria-labelledby="sections-l" className="ro-words ro-words-tight">
-            <span id="sections-l" className="ro-inline-label">Sections</span>
-            <Word size="sm" label="Auto" on={state.sections === null} onClick={() => dispatch({ type: "sections", value: null })} />
-            {Array.from({ length: MAX_SECTIONS }, (_, i) => i + 1).map(n => (
-              <Word key={n} size="sm" label={String(n)} on={state.sections === n} disabled={locked === "sections"}
-                onClick={() => dispatch({ type: "sections", value: n })} />
-            ))}
-          </div>
-          <div role="group" aria-labelledby="bars-l" className="ro-words ro-words-tight">
-            <span id="bars-l" className="ro-inline-label">Each section</span>
-            {SECTION_BARS.map(b => (
-              <Word key={b} size="sm" label={`${b} bars`} on={state.sectionBars === b} onClick={() => dispatch({ type: "sectionBars", value: b })} />
-            ))}
-          </div>
-          <p className="ro-note">Each section is generated separately and joined with a transition. More sections make a longer, more varied track.</p>
-        </div>
-      )}
 
       {p.error && <p className="ro-error" role="status">{p.error}</p>}
     </div>

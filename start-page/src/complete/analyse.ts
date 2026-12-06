@@ -58,6 +58,7 @@ export function analyseForm(take: Blob, s: SessionSettings, live: string | null 
   if (s.artists.length) { form.append("artists", s.artists.join(",")); form.append("hero", s.artists[0]); }
   if (s.genres.length) form.append("genres", s.genres.join(","));
   if (s.file) form.append("backing", s.file);
+  if (s.saved) form.append("saved", s.saved);
   if (live) form.append("live", live);
   return form;
 }
