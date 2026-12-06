@@ -20,6 +20,7 @@ export type MetricInfo = {
   range: [number, number];
   expertRange: [number, number] | null;
   expertSource: string | null;
+  display?: "percent"; // a 0..1 share, shown as a percentage (default: the value to 2 dp)
 };
 
 export type PageData = {
@@ -31,11 +32,12 @@ export type PageData = {
 
 // ---- Results: the shapes the real data will have ----------------------------------------------------------
 
-/** One metric over the session: its average and its values along the track (null where nothing was heard). */
+/** One metric over the session: its average and its values along the track (null where nothing was heard; empty
+ * when only the whole take was measured, as POST /api/analyse does). */
 export type MetricStats = { mean: number; curve: (number | null)[] };
 
 export type SessionSummary = {
-  playedSeconds: number;
+  playedSeconds: number | null;
   trackSeconds: number;
   metrics: Record<string, MetricStats | null>;
 };
@@ -57,6 +59,10 @@ export function readPageData(): PageData {
 // ---- Presentation helpers ---------------------------------------------------------------------------------
 
 export const formatTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+
+/** A metric's value as the page shows it. */
+export const formatMetric = (info: MetricInfo, v: number) =>
+  info.display === "percent" ? `${Math.round(v * 100)}%` : v.toFixed(2);
 
 /** A 0..1 similarity score as a whole percentage. */
 export const percent = (score: number) => `${Math.round(score * 100)}%`;

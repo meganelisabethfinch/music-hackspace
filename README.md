@@ -64,7 +64,7 @@ STABLE_AUDIO_LOCAL_MODEL=small-music    # or small-sfx; medium needs a CUDA GPU
   (`~/.cache/huggingface/hub`, e.g. from running stable-audio-3 before). `.env.example` sets
   `HF_HUB_OFFLINE=1`, so the app only ever uses the cached copy. If you don't have the weights yet,
   set `HF_HUB_OFFLINE=0` for the first run to let it download them.
-- **Speed:** the model loads on the first request (~20 s) and stays in memory, so later requests take
+- **Speed:** the model starts loading in the background when `/start` is opened (only if the local model is used: `STABLE_AUDIO_BACKEND=local`, or `auto` with stable-audio-3 installed; never with `api`), so it is usually ready by the time the session asks for a loop; otherwise it loads on the first request (~20 s). It stays in memory, so later requests take
   a few seconds.
 
 ### Both backends
@@ -136,21 +136,31 @@ Tracks are saved in `audio/` (git-ignored). `duration` is capped to what the bac
 
 ### `POST /api/loops`
 
-One seamless backing loop from the start page's settings (the same fields as `sessionParams()` in `start-page/src/lib/jam.ts`). With **Transitions** on, the loop is made of several **sections**, each a different steady groove, joined by inpainted transitions (see below). In call mode the loop also has **calls**: the player's own instrument plays a phrase, then the band plays on alone for the same length while the player answers. Several different calls take turns, then the loop repeats.
+One seamless backing loop from the start page's settings (the same fields as `sessionParams()` in `start-page/src/lib/jam.ts`). With more than one **section**, the loop is made of several **sections**, each a different steady groove, joined by inpainted transitions (see below). In call mode the loop also has **calls**: the player's own instrument plays a phrase, then the band plays on alone for the same length while the player answers. Several different calls take turns, then the loop repeats.
 
 ```json
-{"prompt": "<buildPrompt() text, optional>", "instrument": "guitar", "artists": "Ed Sheeran", "genres": "Pop",
- "key": "E major", "tempo": 100, "mode": "call", "bars": 2, "transitions": 16, "length": 5, "seed": 7,
+{"instrument": "guitar", "artists": "Ed Sheeran", "genres": "Pop",
+ "key": "E major", "tempo": 100, "mode": "call", "bars": 2, "sections": 2, "section_bars": 16, "seed": 7,
  "backend": "auto"}
 ```
 
 - `mode`: `play` (8-bar backing only) or `call`. `bars` (call mode): trading 1, 2 or 4 bars, default 2.
-- Loop length in call mode = 2 × `bars` × variations (1s → 4 calls, 2s → 2, 4s → 2), so at least 8 bars.
-- `transitions`: a new section every N bars (0 or missing = one section, a single loop). A section is that many bars
-  rounded up to whole loops. `length` (minutes, default 5) sets how many sections: as many as fit, at least 2 and at
-  most 4; the whole track then repeats.
-- The prompt's "moving through distinct sections" clause is replaced with "one steady groove throughout": each
-  section is one steady groove, and the change comes from the sections. Without a prompt one is built from genres, artist tags, key and tempo.
+- Loop length in call mode = 2 × `bars` × variations (1s → 4 calls, 2s → 2, 4s → 2), fewer calls if a section is
+  shorter: 4-bar trading in an 8-bar section is one exchange (4 bars call, 4 bars you), so one call.
+- `sections` (1–4) of `section_bars` bars each (rounded up to whole loops: in call mode, whole exchanges of
+  call and reply); the whole track then repeats. The start page lets the player set any two of tempo, length and sections and
+  works out the third (length = sections × section bars × 4 beats × 60 / tempo), so it always sends a tempo.
+  Older links' `transitions` (a new section every N bars) and `length` (minutes) still work.
+- `key` is optional: without it a key is picked at random from the seed (the same seed, the same key) and added to
+  the prompt; the calls and the checks use it too. The tempo is always in the prompt (added if missing).
+- The prompt is written by the server from these settings, in one place: `backing_prompt` in
+  `services/loops/prompts.py` (the band each genre brings, the soloist, artist tags, "one steady groove throughout",
+  "no lead melody, no lead <instrument>", tempo, key). The start page shows it beforehand via `POST /api/prompt`
+  (same fields; returns `prompt`, `band` and `key`) and sends a `seed`, so a randomly picked key is the same one.
+  Live sections are written the same way. A `prompt` field still overrides it (made loop-safe), for testing.
+- A live transition is inpainted with the new section's own prompt, like the transitions between a track's
+  sections; if the new section brings something new (genres, else band parts, else artist tags), "one steady groove
+  throughout" becomes "smooth gradual transition, bringing in <it> early", with stronger guidance, only there.
 - 400 for bad input (key, tempo outside 40–240, bars not 1/2/4, loop over 110 s); 502 if generation fails.
 - Files are written to `audio/loops/<id>/` (gitignored).
 
@@ -179,7 +189,7 @@ How it is made (`services/loops/generate.py`):
 1. **Backing**: text-to-audio from the start page's prompt, 2 bars longer than the loop and cut (the model writes an ending near the length it is given). Regenerated (new seed, up to 3 tries) if its key is wrong or its last bar still fades out.
 2. **Calls** (same on the local model and the API, text-to-audio only): the player's instrument is generated **alone**, as one solo take as long as the loop, in the loop's key and tempo, with the Stable Audio 3 stem prompt format (`TrackType: Instrument, a warm expressive solo <instrument> track in a <genre> style, playing a catchy melodic lead line ..., <bpm> BPM, <key>`). The call bars are cut out of that take and laid over the **untouched** backing, so every call is a different stretch of the take and the backing is exact in every bar. The backing is made without the player's instrument (`no <instrument>` in its prompt), so the calls are the only place it plays. The take does not hear the backing: it matches its key and tempo, not its chords.
    A cut is moved onto a note boundary (`services/loops/notes.py`): a call comes in on a note start, or waits for the next one if a note is already sounding (at most half the call), and ends before a note that would be chopped off; each cut goes at the quietest point just before a note's start. A call is checked on its own (in key, not for drums; loud enough; clean cuts) and one that fails is taken from a new solo take (new seed), up to 4 takes. Calls start up to about 0.16 s before their bar line when a note starts just before it, so the attack is kept.
-3. **Sections** (with `transitions`): steps 1–2 are done once per section, each with its own seed, and each
+3. **Sections** (with `sections` over 1): steps 1–2 are done once per section, each with its own seed, and each
    section's loop is repeated to the section's length. Then the last 2 bars of every section are **inpainted** into a
    transition: the model gets a window of 4 bars before, the transition, and 4 bars of the next section after, and
    regenerates only the transition. The last section's transition leads into the first, so the whole track loops
@@ -190,7 +200,7 @@ How it is made (`services/loops/generate.py`):
 
 `STABLE_AUDIO_BACKEND=auto` (default) uses the local model if it loads, otherwise the API, with a warning.
 
-`POST /api/analyse` (multipart: `audio` file + start-page settings `root`, `mode`, `tempo`, `artists`, `genres`, `instrument`, plus an optional `hero`) → the player's style, three matches to jam with (mirror, stretch, foil) and the path of jams to their hero. Needs `pip install -r requirements-analysis.txt` and `bash scripts/setup_analysis_data.sh`; see [docs/player-analysis.md](docs/player-analysis.md).
+`POST /api/analyse` (multipart: `audio` file + start-page settings `root`, `mode`, `tempo`, `artists`, `genres`, `instrument`, plus an optional `hero`) → the player's style, three matches to jam with (mirror, stretch, foil) and the path of jams to their hero. Needs `pip install -r requirements-analysis.txt` and `bash scripts/setup_analysis_data.sh`; see [docs/player-analysis.md](docs/player-analysis.md). The first analysis after the server starts spends ~45 s loading models and data, so `/session` (and `/complete`) start loading them in the background; by the time the player presses Finish an analysis takes ~1.5 s.
 
 ## Session page
 

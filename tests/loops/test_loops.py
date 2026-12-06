@@ -1,10 +1,13 @@
+import json
+from pathlib import Path
+
 import numpy as np
 import pytest
 import soundfile as sf
 
 from services.loops import generate, notes
 from services.loops.generate import call_envelope, generate_loop, spec_from_params
-from services.loops.prompts import backing_prompt, call_prompt
+from services.loops.prompts import backing_prompt, band, call_prompt
 from services.loops.types import CallPattern, Grid, Key, LoopError, default_variations
 
 from .conftest import SR, FakeBackend, off_key
@@ -85,8 +88,9 @@ def test_built_prompt_drops_player_instrument_tags():
     assert text.startswith("TrackType: Music, Genre: Pop")
     assert "one steady groove throughout" in text and "no lead melody" in text
     assert "100 BPM" in text and "E major" in text
-    tags_part = text.split("improvise over, ")[1].split(", no electric guitar")[0]
-    assert "guitar" not in tags_part
+    # the band and the artist tags: no guitar part and no guitar tags (the guitarist is the soloist)
+    middle = text.split("improvise over, ")[1].split(", one steady groove")[0]
+    assert "guitar" not in middle, middle
 
 
 def test_call_prompts():
@@ -557,3 +561,68 @@ def test_call_mode_prompts_ask_for_tempo_and_room_play_mode_does_not():
     text = spec_from_params(call_params(2, prompt=start_page, key="C major")).style.prompt
     assert text.endswith("exactly 100 BPM, 4/4, metronome-steady tempo") and "one steady groove throughout" in text
     assert "leaves space for a lead" in text and "chord progression" not in text
+
+
+# ---------- Start page: sections x section bars, optional key ----------
+
+def test_sections_and_section_bars_from_the_start_page():
+    spec = spec_from_params({**BASE, "mode": "play", "sections": 3, "section_bars": 16})
+    assert (spec.sections, spec.bars_per_section) == (3, 16)
+    # call mode: 4-bar trading fits an 8-bar section (one exchange: 4 bars call, 4 bars you)
+    spec = spec_from_params(call_params(4, sections=2, section_bars=8))
+    assert (spec.sections, spec.bars_per_section) == (2, 8)
+
+
+def test_no_key_picks_one_from_the_seed_and_puts_it_in_the_prompt():
+    params = {**BASE, "mode": "call", "bars": 2, "key": "", "seed": 11,
+              "prompt": "TrackType: Music, a backing track, one steady groove throughout, no lead melody, 100 BPM"}
+    spec = spec_from_params(params)
+    assert spec.grid.key == spec_from_params(params).grid.key  # same seed, same key
+    assert f", 100 BPM, {spec.grid.key}" in spec.style.prompt  # call mode then asks for room and a firm tempo
+    assert str(spec.grid.key) in call_prompt(spec.call, spec.grid)  # the calls are in the same key
+    keys = {str(spec_from_params({**params, "seed": s}).grid.key) for s in range(40)}
+    assert len(keys) > 5 and any("minor" in k for k in keys) and any("major" in k for k in keys)
+
+
+def test_a_chosen_key_is_not_added_twice_and_a_missing_tempo_is_added():
+    spec = spec_from_params({**BASE, "mode": "play", "key": "C# major", "tempo": 128,
+                             "prompt": "TrackType: Music, a backing track, C# major"})
+    assert spec.style.prompt == ("TrackType: Music, a backing track, C# major, one steady groove throughout, "
+                                 "no lead melody, no lead guitar, 128 BPM")
+
+
+def test_built_prompt_names_the_soloist_and_leaves_its_lead_out():
+    """Without the start page's prompt (e.g. a live "Next section" in a new style), the same wording as buildPrompt."""
+    text = backing_prompt(Grid(100, Key.parse("C major")), "piano", genres=["Jazz"]).prompt
+    assert "a jazz backing track for a piano soloist to improvise over" in text
+    assert "no lead melody, no lead piano" in text
+    assert "for a singer to improvise over" in backing_prompt(Grid(100, Key.parse("C major")), "voice").prompt
+
+
+@pytest.mark.parametrize("case", json.loads((Path(__file__).parent / "fixtures" / "start_page_prompts.json")
+                                            .read_text(encoding="utf-8")))
+def test_prompt_matches_what_the_start_page_used_to_build(case):
+    """The prompt moved from the start page (jam.ts buildPrompt) to here: the same text for the same settings."""
+    grid = Grid(case["tempo"], Key.parse(case["key"]))
+    assert backing_prompt(grid, case["instrument"], case["artists"], case["genres"]).prompt == case["prompt"]
+    assert band(case["instrument"], case["genres"]) == case["band"]
+
+
+def test_prompt_preview_is_what_the_loop_is_made_from(monkeypatch):
+    import app as app_module
+    body = {"instrument": "piano", "artists": "Frank Sinatra", "genres": "Jazz", "tempo": 120, "seed": 5}
+    got = app_module.app.test_client().post("/api/prompt", json=body).get_json()
+    spec = spec_from_params({**body, "mode": "play"})
+    assert got["prompt"] == spec.style.prompt and got["key"] == str(spec.grid.key)  # no key: the same one picked
+    assert got["band"] == ["rhythm guitar comping", "walking upright bass", "brushed drums"]
+    assert "for a piano soloist" in got["prompt"] and got["prompt"].endswith(f"120 BPM, {spec.grid.key}")
+
+
+@pytest.mark.parametrize("bars,section_bars,variations", [(4, 8, 1), (4, 16, 2), (4, 32, 2), (2, 8, 2), (1, 8, 4),
+                                                         (2, 4, 1)])
+def test_a_section_holds_as_many_different_calls_as_fit(bars, section_bars, variations):
+    """4-bar trading in an 8-bar section is one exchange (4 bars call, 4 bars you): one call, and the section stays
+    8 bars rather than being rounded up to two calls' 16."""
+    spec = spec_from_params(call_params(bars, sections=2, section_bars=section_bars))
+    assert spec.call.variations == variations
+    assert spec.bars_per_section == max(section_bars, 2 * bars)

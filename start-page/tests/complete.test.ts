@@ -94,3 +94,41 @@ describe("who to jam with next", () => {
     expect(s.steps[1]).toEqual({ keep: undefined, add: "jazz fusion", first: false });
   });
 });
+
+import { PLAYED_METRICS, playedSummary, wavSeconds } from "../src/complete/analyse";
+import { formatMetric } from "../src/complete/data";
+
+describe("how you played, from the analysis", () => {
+  const analysed = (features: Record<string, number>, takeSeconds: number | null = 95) =>
+    ({ your_style: { tags: [], features }, takeSeconds } as unknown as Analysis);
+
+  it("turns the take's features into one value per tile", () => {
+    const s = playedSummary(analysed({ outside_share: 0.2, density: 3.4, space: 0.35, swing_ratio: 1.6, n_notes: 80 }));
+    expect(PLAYED_METRICS.map(m => m.name)).toEqual(Object.keys(s.metrics));
+    expect(s.metrics.in_key?.mean).toBeCloseTo(0.8);
+    expect(s.metrics.note_density).toEqual({ mean: 3.4, curve: [] });
+    expect(s.metrics.swing?.mean).toBe(1.6);
+    expect(s.playedSeconds).toBe(95);
+  });
+
+  it("leaves a tile empty when the take was too short to measure it", () => {
+    const s = playedSummary(analysed({ n_notes: 2 }, null));
+    expect(Object.values(s.metrics).every(m => m === null)).toBe(true);
+    expect(s.playedSeconds).toBeNull();
+  });
+
+  it("shows shares as percentages and the rest to 2 dp", () => {
+    const [inKey, density] = PLAYED_METRICS;
+    expect(formatMetric(inKey, 0.804)).toBe("80%");
+    expect(formatMetric(density, 3.4)).toBe("3.40");
+  });
+
+  it("reads a WAV's length from its header", () => {
+    const h = new DataView(new ArrayBuffer(44));
+    [..."RIFF"].forEach((c, i) => h.setUint8(i, c.charCodeAt(0)));
+    [..."WAVE"].forEach((c, i) => h.setUint8(8 + i, c.charCodeAt(0)));
+    h.setUint32(28, 96000, true); // 48 kHz, mono, 16-bit
+    expect(wavSeconds(h.buffer, 44 + 96000 * 2.5)).toBe(2.5);
+    expect(wavSeconds(new ArrayBuffer(44), 1000)).toBeNull();
+  });
+});

@@ -3,7 +3,7 @@ import fs from "node:fs";
 import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 import {
-  ARTISTS, initialState, reducer, buildPrompt, artistTags, band, sectionsNote, startStatus,
+  ARTISTS, initialState, reducer, artistTags, startStatus,
   shownGenres, genreAutoText, curatedNotShown, buildSearchIndex, searchArtists, suggestGenre, type Action, type JamState,
 } from "../src/lib/jam";
 
@@ -56,6 +56,12 @@ function loadLegacy() {
   vm.runInContext(script, ctx);
   return { L: ctx.__legacy, els };
 }
+
+// The legacy mock started in C major; now any key is the default, so the port starts from C major. Length and
+// transitions became tempo / length / sections (tests/params.test.ts). The prompt and band are no longer written
+// here: the server writes them (services/loops/prompts.py; its tests/loops/fixtures/start_page_prompts.json holds
+// the prompts this port used to build, which were checked against the legacy mock here).
+const START: JamState = { ...initialState, root: "C" };
 
 // ---- scenarios: an action sequence applied to both implementations ----
 type Step = ["instrument" | "artist" | "searched" | "genre" | "root" | "mode" | "length" | "transitions" | "tempo", string | number] | ["more"];
@@ -120,7 +126,7 @@ function realise(steps: Step[]): Step[] {
 }
 
 function applyNew(steps: Step[]): JamState {
-  let s = initialState;
+  let s = START;
   for (const st of steps) {
     let a: Action;
     switch (st[0]) {
@@ -131,8 +137,8 @@ function applyNew(steps: Step[]): JamState {
       case "more": a = { type: "genresExpanded" }; break;
       case "root": a = { type: "root", value: st[1] as string }; break;
       case "mode": a = { type: "mode", value: st[1] as "major" | "minor" }; break;
-      case "length": a = { type: "length", value: st[1] as number }; break;
-      case "transitions": a = { type: "transitions", value: st[1] as number }; break;
+      case "length": continue;       // decides the tempo or sections now, not the prompt's wording
+      case "transitions": continue;  // gone: sections are generated separately
       case "tempo": a = { type: "tempo", value: st[1] as number }; break;
     }
     s = reducer(s, a);
@@ -205,17 +211,13 @@ describe("legacy parity", () => {
       expect(norm(s.autoGenres)).toEqual(norm(L.state.autoGenres));
       expect(Object.keys(s.autoGenres)).toEqual(Object.keys(L.state.autoGenres)); // insertion order drives the "Picked for you" text
 
-      // prompt, tags, band
-      expect(buildPrompt(s)).toBe(L.buildPrompt());
-      expect(buildPrompt(s)).toBe(els["prompt"].textContent);
+      // tags (the prompt and band: the server's, see above)
       expect(norm(artistTags(s))).toEqual(norm(L.artistTags()));
-      expect(norm(band(s))).toEqual(norm(L.band()));
 
       // rendered legacy DOM: tags, sections note, start button, hint, genre-auto line
       const tagEls = els["artist-tags"].children;
       expect(tagEls.filter(e => !e.classes.has("off")).map(e => e._text)).toEqual(artistTags(s).kept);
       expect(tagEls.filter(e => e.classes.has("off")).map(e => e._text)).toEqual(artistTags(s).removed);
-      expect(sectionsNote(s)).toBe(els["sections-note"].textContent);
       const st = startStatus(s);
       expect(st.disabled).toBe(els["start"].disabled);
       expect(st.hint).toBe(els["start-hint"].textContent);
@@ -231,7 +233,7 @@ describe("legacy parity", () => {
     });
   }
 
-  // Every curated artist, picked alone with Guitar: prompt and auto-genre line identical to legacy, except the four
+  // Every curated artist, picked alone with Guitar: tags and auto-genre line identical to legacy, except the four
   // artists whose auto-pick intentionally changed (asserted explicitly below).
   const INTENDED: Record<string, { genre: string; promptGenre: string; legacyGenre: string | null }> = {
     "Daft Punk": { genre: "Electronic", promptGenre: "Genre: Electronic", legacyGenre: null },
@@ -243,9 +245,9 @@ describe("legacy parity", () => {
     it(`curated artist ${artist}${INTENDED[artist] ? " (intended change)" : ""}`, () => {
       const { L } = loadLegacy();
       L.state.instrument = "Guitar"; L.toggleArtist(artist);
-      const s = reducer(reducer(initialState, { type: "instrument", name: "Guitar" }), { type: "artist", name: artist });
+      const s = reducer(reducer(START, { type: "instrument", name: "Guitar" }), { type: "artist", name: artist });
       if (!INTENDED[artist]) {
-        expect(buildPrompt(s)).toBe(L.buildPrompt());
+        expect(norm(artistTags(s))).toEqual(norm(L.artistTags()));
         expect(norm(s.autoGenres)).toEqual(norm(L.state.autoGenres));
         return;
       }
@@ -253,7 +255,7 @@ describe("legacy parity", () => {
       expect(L.state.genres[0] ?? null).toBe(want.legacyGenre);          // legacy really did differ
       expect(s.genres).toEqual([want.genre]);
       expect(genreAutoText(s)).toBe(`Picked for you: ${want.genre} (from ${artist}). Tap to change.`);
-      expect(buildPrompt(s)).toContain(want.promptGenre);
+      expect(s.genres).toContain(want.promptGenre.replace("Genre: ", ""));
       expect(startStatus(s)).toEqual({ disabled: false, hint: "" });
     });
   }

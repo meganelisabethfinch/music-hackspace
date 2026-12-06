@@ -2,7 +2,7 @@ import { describe, it, expect } from "vitest";
 import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import {
-  ARTISTS, GENRES, FEATURED_GENRES, initialState, reducer, band, buildPrompt, suggestGenre, shownGenres, tagsFor,
+  ARTISTS, GENRES, FEATURED_GENRES, initialState, reducer, sessionParams, suggestGenre, shownGenres, tagsFor,
   buildSearchIndex, searchArtists, normalize, curatedNotShown, SEARCH_LIMIT, type Action,
 } from "../src/lib/jam";
 import { slug, artistPhoto, genrePhoto, GENRES_WITH_PHOTO } from "../src/lib/photos";
@@ -37,20 +37,12 @@ describe("genre auto-pick over the full artist list", () => {
 });
 
 describe("genres", () => {
-  it("has 14 genres, 4 featured, and the four new band templates", () => {
-    expect(Object.keys(GENRES).length).toBe(14);
+  it("has 14 genres, 4 featured (what each brings to the band: services/loops/prompts.py)", () => {
+    expect(GENRES.length).toBe(14);
     expect(FEATURED_GENRES).toEqual(["Bossa Nova", "Rock", "Progressive Rock", "Latin"]);
-    expect(GENRES["Hip hop"]).toEqual({ keys: "dusty Rhodes chords", bass: "deep sub bass", drums: "boom bap drums" });
-    expect(GENRES["Electronic"]).toEqual({ keys: "analog synth pads and arpeggios", bass: "synth bass", drums: "four-on-the-floor electronic drums" });
-    expect(GENRES["Soul"]).toEqual({ keys: "Hammond organ", guitar: "clean rhythm guitar", bass: "warm electric bass", drums: "tight pocket drums" });
-    expect(GENRES["Metal"]).toEqual({ guitar: "heavy distorted rhythm guitar", bass: "distorted electric bass", drums: "double kick drums" });
   });
   it("+ More shows all 14", () => {
     expect(shownGenres({ ...initialState, genresExpanded: true }).length).toBe(14);
-  });
-  it("Metal has no keys, so a Piano player still gets a band line", () => {
-    const s = [{ type: "instrument", name: "Piano" }, { type: "genre", name: "Metal" }].reduce((st, a) => reducer(st, a as Action), initialState);
-    expect(band(s)).toEqual(["heavy distorted rhythm guitar", "distorted electric bass", "double kick drums"]);
   });
 });
 
@@ -63,8 +55,7 @@ describe("picking an artist from the full list", () => {
       expect(s.shownArtists).toContain(artist);
       expect(s.genres).toEqual([genre]);
       expect(tagsFor(s, artist)).toEqual(full[artist]);
-      expect(buildPrompt(s)).toContain(`Genre: ${genre}`);
-      for (const t of full[artist].slice(0, 3)) if (!t.includes("guitar")) expect(buildPrompt(s)).toContain(t);
+      expect(sessionParams(s).get("genres")).toBe(genre);
       // toggling it off removes the auto genre again
       s = reducer(s, { type: "artist", name: artist });
       expect(s.genres).toEqual([]);
@@ -140,7 +131,7 @@ describe("photos", () => {
       expect(fs.existsSync(here(`../public${artistPhoto(a)}`)), a).toBe(true);
     }
     for (const g of GENRES_WITH_PHOTO) expect(fs.existsSync(here(`../public${genrePhoto(g)}`)), g).toBe(true);
-    expect([...GENRES_WITH_PHOTO].sort()).toEqual(Object.keys(GENRES).sort());   // all 14 genres have a photo
+    expect([...GENRES_WITH_PHOTO].sort()).toEqual([...GENRES].sort());   // all 14 genres have a photo
     expect(artistPhoto("Billy Joel")).toBeNull();
   });
 });

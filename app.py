@@ -1,3 +1,4 @@
+import importlib.util
 import json
 import os
 import re
@@ -38,19 +39,22 @@ SESSION_METRICS = {
 }
 
 
-# Analysis the user can turn off in the site menu (templates/topbar.html), so the server doesn't spend time on what
-# isn't shown. Stored in cookies (absent = on); unavailable without the package that does it (madmom).
-ANALYSIS_OPTIONS = {"beats": "Beat tracking", "chords": "Chord estimation", "sections": "Sections"}
-# Options that need no package (display only): always available.
-ALWAYS_AVAILABLE = {"sections"}
+# Switches in the site menu (templates/topbar.html): analysis the server can skip when it isn't shown, what the
+# timeline shows, and steps of generation that can be skipped to save time. Stored in cookies (absent = on);
+# unavailable (and off) without the package that does it. name: (menu group, label, package needed or None).
+ANALYSIS_OPTIONS = {
+    "beats": ("Backing track info", "Beat tracking", "madmom"),
+    "chords": ("Backing track info", "Chord estimation", "madmom"),
+    "sections": ("Backing track info", "Sections", None),
+}
 
 
 def analysis_settings() -> dict:
-    """{name: {"label", "available", "on"}} for each option, for this request."""
-    available = {**harmony.available(), **{name: True for name in ALWAYS_AVAILABLE}}
-    return {name: {"label": label, "available": available[name],
+    """{name: {"group", "label", "needs", "available", "on"}} for each option, for this request."""
+    available = {**harmony.available(), "sections": True}
+    return {name: {"group": group, "label": label, "needs": needs, "available": available[name],
                    "on": available[name] and request.cookies.get(f"analysis_{name}") != "off"}
-            for name, label in ANALYSIS_OPTIONS.items()}
+            for name, (group, label, needs) in ANALYSIS_OPTIONS.items()}
 
 
 @app.context_processor
@@ -74,6 +78,10 @@ def index():
 
 @app.route("/start")
 def start():
+    try:  # in the background, and only if the local model is used: ready, or nearly, when the session needs it
+        stable_audio.preload_local_model()
+    except Exception:  # never in the way of the start page
+        app.logger.exception("could not start preloading the local model")
     return render_template("start.html")
 
 
@@ -87,6 +95,16 @@ NEXT_SECTION = {
     "keys": [f"{root} {mode}" for mode in ("major", "minor")
              for root in ("C", "Db", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B")],
 }
+
+
+def preload_analysis() -> None:
+    """Start loading the player-analysis models in the background (once), so /complete's analysis is quick. Skipped
+    when the analysis dependencies are not installed."""
+    if importlib.util.find_spec("basic_pitch") is None:  # requirements-analysis.txt not installed
+        return
+    from services import improv
+
+    improv.start_warm_up()
 
 
 def track_info(filename: str) -> dict:
@@ -111,6 +129,7 @@ def session_page():
     - ?prompt=...&duration=... without a mode: the page asks /api/generate for one full-length track.
     """
     args = request.args
+    preload_analysis()  # ready by the time the player presses Finish
     instrument = args.get("instrument", "other").lower()
     track = saved_track_info(args["saved"]) if args.get("saved") else None
     config = {
@@ -150,6 +169,7 @@ def complete():
     """After /session: Finish brings the session's settings here, as they were in its URL (file, key, tempo,
     artists, ...). The page is a React app in start-page/ (templates/complete.html is generated); it gets this
     data as JSON. The session's results are placeholders on the page for now (start-page/src/complete/placeholder.ts)."""
+    preload_analysis()  # normally already done by /session; not if the server restarted since
     args = request.args
     instrument = args.get("instrument", "other").lower()
 
@@ -389,6 +409,16 @@ _take_locks_guard = threading.Lock()
 def _take_lock(take: str) -> threading.Lock:
     with _take_locks_guard:
         return _take_locks.setdefault(take, threading.Lock())
+
+
+@app.post("/api/prompt")
+def loop_prompt():
+    """The backing prompt (and band) for the start page's settings, as /api/loops will generate it. The prompt is
+    only written in services/loops/prompts.py. JSON: instrument, artists, genres, key (optional), tempo, seed."""
+    try:
+        return jsonify(loops.prompt_preview(request.get_json(silent=True) or {}))
+    except loops.LoopError as e:
+        return jsonify({"error": str(e)}), 400
 
 
 @app.post("/api/loops")

@@ -3,12 +3,49 @@ import json
 import re
 from functools import lru_cache
 from pathlib import Path
-from typing import Iterable, Optional
+from typing import Iterable, Optional, Tuple
 
 from .types import CallPattern, Grid, Style
 
 ARTISTS_JSON = Path(__file__).resolve().parents[2] / "static" / "start" / "artists.json"
 MAX_TAGS = 10
+
+# Every backing prompt is written here, and only here: the start page shows the one /api/prompt returns, the first
+# loop and every live section are built from the same settings, and transitions reuse it (live.transition_prompt).
+
+# Session-page instrument id -> (who the backing is for, what it must leave out).
+LEAD = {
+    "guitar": ("a guitar soloist", "no lead guitar"),
+    "piano": ("a piano soloist", "no lead piano"),
+    "bass": ("a bass soloist", "no lead bass"),
+    "drums": ("a drum soloist", "no drum solo"),
+    "sax": ("a saxophone soloist", "no lead saxophone"),
+    "trumpet": ("a trumpet soloist", "no lead trumpet"),
+    "voice": ("a singer", "no lead vocal"),
+    "violin": ("a violin soloist", "no lead violin"),
+    "flute": ("a flute soloist", "no lead flute"),
+}
+
+# The band: one part per family, from the first chosen genre that has one, leaving out the player's own family.
+FAMILIES = ("keys", "guitar", "bass", "drums")
+FAMILY = {"guitar": "guitar", "piano": "keys", "bass": "bass", "drums": "drums"}  # instruments that have a family
+DEFAULT_BAND = {"keys": "piano chords", "bass": "electric bass", "drums": "drums"}
+GENRE_BANDS = {
+    "Bossa Nova": {"guitar": "nylon guitar comping", "bass": "upright bass", "drums": "light bossa percussion"},
+    "Rock": {"guitar": "crunchy rhythm guitar", "bass": "electric bass", "drums": "driving drums"},
+    "Progressive Rock": {"keys": "analog synth pads", "guitar": "clean arpeggiated guitar", "bass": "melodic electric bass", "drums": "dynamic drums with odd-meter fills"},
+    "Latin": {"keys": "piano montuno", "guitar": "tres guitar", "bass": "baby bass", "drums": "congas and timbales"},
+    "Jazz": {"keys": "comping piano chords", "bass": "walking upright bass", "drums": "brushed drums"},
+    "Blues": {"keys": "Hammond organ comping", "guitar": "shuffle rhythm guitar", "bass": "electric bass", "drums": "shuffle drums"},
+    "Funk": {"keys": "clavinet", "guitar": "muted rhythm guitar", "bass": "slap bass", "drums": "crisp tight drums"},
+    "Neo-soul": {"keys": "Rhodes electric piano chords", "bass": "deep bass", "drums": "laid-back drums"},
+    "Pop": {"keys": "piano chords", "guitar": "acoustic guitar strumming", "bass": "electric bass", "drums": "pop drums"},
+    "Reggae": {"keys": "organ bubble", "guitar": "offbeat skank guitar", "bass": "deep bass", "drums": "one drop drums"},
+    "Hip hop": {"keys": "dusty Rhodes chords", "bass": "deep sub bass", "drums": "boom bap drums"},
+    "Electronic": {"keys": "analog synth pads and arpeggios", "bass": "synth bass", "drums": "four-on-the-floor electronic drums"},
+    "Soul": {"keys": "Hammond organ", "guitar": "clean rhythm guitar", "bass": "warm electric bass", "drums": "tight pocket drums"},
+    "Metal": {"guitar": "heavy distorted rhythm guitar", "bass": "distorted electric bass", "drums": "double kick drums"},
+}
 
 # Session-page instrument id -> (words for the call prompt, keyword that marks a tag as "this instrument").
 INSTRUMENTS = {
@@ -28,13 +65,15 @@ REGISTERS = {"guitar": "mid and upper", "piano": "mid and upper", "bass": "low",
              "trumpet": "upper", "voice": "mid", "violin": "upper", "flute": "upper"}
 
 
-# The start page's buildPrompt asks for sections that change every N bars. A loop must be one steady groove.
+# The start page's buildPrompt used to ask for sections that change every N bars (older links and saved settings may
+# still carry it). A loop, and each section, must be one steady groove.
 _SECTIONS = re.compile(r"moving through distinct sections, changing every \d+ bars")
+_BPM = re.compile(r"\b\d+(\.\d+)? BPM\b")
 
 
 @lru_cache(maxsize=1)
 def artist_tags() -> dict:
-    return json.loads(ARTISTS_JSON.read_text())
+    return json.loads(ARTISTS_JSON.read_text(encoding="utf-8"))
 
 
 def _instrument_keyword(instrument: str) -> Optional[str]:
@@ -55,43 +94,91 @@ def tags_for(artists: Iterable[str], instrument: str = "") -> list:
     return kept[:MAX_TAGS]
 
 
+def join_and(items) -> str:
+    """["a", "b", "c"] -> "a, b and c"."""
+    items = list(items)
+    return ", ".join(items[:-1]) + " and " + items[-1] if len(items) > 1 else "".join(items)
+
+
+def band(instrument: str, genres: Iterable[str] = ()) -> list:
+    """The parts the band plays: for each family (keys, guitar, bass, drums) but the player's own, the first chosen
+    genre's part, or the default band's when no genre is chosen. Always something to comp chords."""
+    own = FAMILY.get(instrument)
+    sources = [GENRE_BANDS[g] for g in genres if g in GENRE_BANDS] or [DEFAULT_BAND]
+    parts = {}
+    for f in FAMILIES:
+        part = next((src[f] for src in sources if f in src), None)
+        if f != own and part:
+            parts[f] = part
+    if "keys" not in parts and "guitar" not in parts:
+        if own == "keys":
+            parts["guitar"] = "rhythm guitar comping"
+        else:
+            parts["keys"] = "electric piano comping"
+    return [parts[f] for f in FAMILIES if f in parts]
+
+
+def lead_parts(instrument: str) -> Tuple[str, list]:
+    """Who the backing is for and what it leaves out: ("a piano soloist", ["no lead melody", "no lead piano"])."""
+    soloist, no_lead = LEAD.get(instrument, ("a soloist", None))
+    return soloist, ["no lead melody"] + ([no_lead] if no_lead else [])
+
+
+def _with_lead(text: str, instrument: str) -> str:
+    """A prompt given as text (the API's prompt field, or an older link's) with the soloist named and the
+    steady-groove and no-lead parts present, each once."""
+    soloist, leave_out = lead_parts(instrument)
+    text = text.replace("for a soloist to improvise over", f"for {soloist} to improvise over")
+    for part in ["one steady groove throughout"] + leave_out:
+        if part.lower() in text.lower():
+            continue
+        if part != "no lead melody" and "no lead melody" in text:
+            text = text.replace("no lead melody", f"no lead melody, {part}", 1)
+        else:
+            text += f", {part}"
+    return text
+
+
+def _room_for_lead(instrument: str) -> str:
+    name = INSTRUMENTS.get(instrument, (instrument,))[0]
+    if instrument == "drums":
+        return f"sparse arrangement that leaves space for a lead {name}, no drums or percussion"
+    return (f"sparse arrangement that leaves space for a lead {name}, rhythm section and low end only, "
+            f"keeping the {REGISTERS.get(instrument, 'mid and upper')} range free")
+
+
 def backing_prompt(grid: Grid, instrument: str, artists=(), genres=(), prompt: Optional[str] = None,
                    for_calls: bool = False) -> Style:
-    """The start page already builds a good prompt (band without the player's instrument, artist tags, key, tempo):
-    use it when given, made loop-safe. Otherwise build an equivalent one here from artists and genres.
+    """The backing's prompt, from the settings: e.g. "TrackType: Music, Genre: Jazz, a jazz backing track for a piano
+    soloist to improvise over, walking upright bass and brushed drums, <artist tags>, one steady groove throughout,
+    no lead melody, no lead piano, 100 BPM, Eb minor". A prompt given as text (the API's prompt field) is used
+    instead, made loop-safe.
     `for_calls` (call mode: the player's instrument is added over the backing) changes two things:
     - the tempo is asked for firmly, because the calls are cut on the tempo grid. A plain "100 BPM" came out at 106.7 BPM
-      on every seed for a folk pop prompt; with the sentence below it came out at 100.0;
+      on every seed for a folk pop prompt; "exactly 100 BPM, 4/4, metronome-steady tempo" came out at 100.0;
     - the arrangement is kept sparse and the player's register free, so the added instrument has room."""
-    tempo = f"exactly {grid.bpm:g} BPM, 4/4, metronome-steady tempo" if for_calls else f"{grid.bpm:g} BPM"
-    name = INSTRUMENTS.get(instrument, (instrument,))[0]
-    room = ""
-    if for_calls:
-        if instrument == "drums":
-            room = f"sparse arrangement that leaves space for a lead {name}, no drums or percussion"
-        else:
-            room = (f"sparse arrangement that leaves space for a lead {name}, rhythm section and low end only, "
-                    f"keeping the {REGISTERS.get(instrument, 'mid and upper')} range free")
-
     artists, genres = tuple(artists), tuple(genres)
+    tempo = f"exactly {grid.bpm:g} BPM, 4/4, metronome-steady tempo" if for_calls else f"{grid.bpm:g} BPM"
     if prompt:
-        text = _SECTIONS.sub("one steady groove throughout", prompt)
+        text = _with_lead(_SECTIONS.sub("one steady groove throughout", prompt), instrument)
         if for_calls:
-            text += f", {room}, {tempo}"
-    else:
-        desc = f"a {' and '.join(g.lower() for g in genres)} backing track" if genres else "a backing track"
-        parts = ["TrackType: Music"]
-        if genres:
-            parts.append(f"Genre: {', '.join(genres)}")
-        parts.append(f"{desc} for a soloist to improvise over")
-        tags = tags_for(artists, instrument)
-        if tags:
-            parts.append(", ".join(tags))
-        if name:
-            parts.append(f"no {name}")
-        parts += ["one steady groove throughout", "no lead melody"] + ([room] if room else []) + [tempo, str(grid.key)]
-        text = ", ".join(parts)
-    return Style(text, artists, genres)
+            return Style(f"{text}, {_room_for_lead(instrument)}, {tempo}", artists, genres)
+        if not _BPM.search(text):  # the tempo always reaches the model, so the loop fits the grid it is cut to
+            text += f", {tempo}"
+        return Style(text, artists, genres)
+    desc = f"a {join_and(g.lower() for g in genres)} backing track" if genres else "a backing track"
+    parts = ["TrackType: Music"]
+    if genres:
+        parts.append(f"Genre: {', '.join(genres)}")
+    soloist, leave_out = lead_parts(instrument)
+    parts += [f"{desc} for {soloist} to improvise over", join_and(band(instrument, genres))]
+    tags = tags_for(artists, instrument)
+    if tags:
+        parts.append(", ".join(tags))
+    # Each section is generated on its own, so each is one groove; the change comes from the sections.
+    parts += ["one steady groove throughout"] + leave_out + ([_room_for_lead(instrument)] if for_calls else [])
+    parts += [tempo, str(grid.key)]
+    return Style(", ".join(parts), artists, genres)
 
 
 def call_prompt(call: CallPattern, grid: Grid, genres: Iterable[str] = ()) -> str:

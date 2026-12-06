@@ -1,9 +1,10 @@
 import { LitButton } from "../../components/LitButton";
 import {
-  expertVerdict, formatTime, fraction, sparkPath,
+  expertVerdict, formatMetric, formatTime, fraction, sparkPath,
   type MetricInfo, type MetricStats, type PageData, type SessionSettings, type SessionSummary,
 } from "../data";
-import { SampleBadge } from "./SampleBadge";
+import { AnalysingBadge, SampleBadge, type PanelState } from "./SampleBadge";
+import { Skeleton } from "./Skeleton";
 
 const SPARK_W = 240, SPARK_H = 40;
 const capitalise = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -23,7 +24,7 @@ function Scale({ info, stats }: { info: MetricInfo; stats: MetricStats }) {
   const at = fraction(stats.mean, info.range);
   const expert = info.expertRange?.map(x => fraction(x, info.range));
   return (
-    <div role="img" aria-label={`Average ${stats.mean.toFixed(2)}, on a scale from ${info.ends[0]} to ${info.ends[1]}`}>
+    <div role="img" aria-label={`Average ${formatMetric(info, stats.mean)}, on a scale from ${info.ends[0]} to ${info.ends[1]}`}>
       <div className="relative h-1 rounded-sm bg-line-strong">
         {expert && (
           <div
@@ -63,8 +64,8 @@ function StatTile({ info, stats, end }: { info: MetricInfo; stats: MetricStats |
       {stats ? (
         <>
           <p className="m-0 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-semibold leading-none">{stats.mean.toFixed(2)}</span>
-            <span className="text-xs text-muted">average</span>
+            <span className="font-mono text-2xl font-semibold leading-none">{formatMetric(info, stats.mean)}</span>
+            {stats.curve.length > 0 && <span className="text-xs text-muted">average</span>}
             {verdict && (
               <span className={`ml-auto rounded-control border px-2 py-0.5 text-[11px] font-medium ${verdict.startsWith("In") ? "border-accent text-accent" : "border-line-strong text-muted"}`}>
                 {verdict}
@@ -72,7 +73,7 @@ function StatTile({ info, stats, end }: { info: MetricInfo; stats: MetricStats |
             )}
           </p>
           <Scale info={info} stats={stats} />
-          <Sparkline info={info} stats={stats} end={end} />
+          {stats.curve.length > 0 && <Sparkline info={info} stats={stats} end={end} />}
         </>
       ) : (
         <p className="m-0 text-sm text-muted">Not enough playing to measure this.</p>
@@ -81,7 +82,22 @@ function StatTile({ info, stats, end }: { info: MetricInfo; stats: MetricStats |
   );
 }
 
-export function SummaryPanel({ data, summary }: { data: PageData; summary: SessionSummary }) {
+// While the take is analysed: a tile in the shape of StatTile, empty.
+function TileSkeleton() {
+  return (
+    <div className="flex flex-col gap-3 rounded-panel border border-line bg-panel-2 p-3.5">
+      <Skeleton className="h-3.5 w-1/2 rounded-sm" />
+      <Skeleton className="h-6 w-16 rounded-sm" />
+      <Skeleton className="h-1 rounded-sm" />
+      <Skeleton className="h-3 rounded-sm" />
+    </div>
+  );
+}
+
+// `metrics` are the tiles to show (default: the session metrics Flask describes); `state` says whose values they are.
+export function SummaryPanel({ data, summary, metrics = data.metrics, state = "sample" }: {
+  data: PageData; summary: SessionSummary; metrics?: MetricInfo[]; state?: PanelState;
+}) {
   const settings = settingsLine(data.session);
   return (
     <section aria-labelledby="summary-title" className="rounded-panel border border-line bg-panel p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
@@ -107,14 +123,19 @@ export function SummaryPanel({ data, summary }: { data: PageData; summary: Sessi
       <div className="mt-5 flex items-center justify-between gap-3 border-t border-line pt-4">
         <h2 className="m-0 text-base font-semibold">
           How you played
-          <span className="ml-2 text-sm font-normal text-muted">
-            for <span className="font-mono">{formatTime(summary.playedSeconds)}</span>
-          </span>
+          {state !== "analysing" && summary.playedSeconds != null && (
+            <span className="ml-2 text-sm font-normal text-muted">
+              for <span className="font-mono">{formatTime(summary.playedSeconds)}</span>
+            </span>
+          )}
         </h2>
-        <SampleBadge />
+        {state === "sample" && <SampleBadge />}
+        {state === "analysing" && <AnalysingBadge />}
       </div>
-      <div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3">
-        {data.metrics.map(m => <StatTile key={m.name} info={m} stats={summary.metrics[m.name] ?? null} end={summary.trackSeconds} />)}
+      <div aria-busy={state === "analysing"} className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(220px,1fr))] gap-3">
+        {state === "analysing"
+          ? metrics.map(m => <TileSkeleton key={m.name} />)
+          : metrics.map(m => <StatTile key={m.name} info={m} stats={summary.metrics[m.name] ?? null} end={summary.trackSeconds} />)}
       </div>
     </section>
   );
