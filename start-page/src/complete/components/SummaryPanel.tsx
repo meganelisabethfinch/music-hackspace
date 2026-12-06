@@ -26,11 +26,11 @@ function Scale({ info, stats }: { info: MetricInfo; stats: MetricStats }) {
   const expert = info.expertRange?.map(x => fraction(x, info.range));
   return (
     <div role="img" aria-label={`Average ${formatMetric(info, stats.mean)}, on a scale from ${info.ends[0]} to ${info.ends[1]}`}>
-      <div className="relative h-1 rounded-sm bg-line-strong">
+      <div className="relative h-1 rounded-xs bg-line-strong">
         {expert && (
           <div
             title={`Range measured on professional players${info.expertSource ? ` (${info.expertSource})` : ""}`}
-            className="absolute -top-1 -bottom-1 rounded-sm border border-accent/60 bg-accent/25"
+            className="absolute -top-1 -bottom-1 rounded-xs border border-accent/60 bg-accent/25"
             style={{ left: `${expert[0] * 100}%`, width: `${Math.max(1, (expert[1] - expert[0]) * 100)}%` }}
           />
         )}
@@ -50,9 +50,9 @@ function Sparkline({ info, stats, end }: { info: MetricInfo; stats: MetricStats;
       <svg viewBox={`0 0 ${SPARK_W} ${SPARK_H}`} preserveAspectRatio="none" className="block h-10 w-full" role="img"
            aria-label={`${info.label} over the track`}>
         <path d={sparkPath(stats.curve, info.range, SPARK_W, SPARK_H)} fill="none" vectorEffect="non-scaling-stroke"
-              className="stroke-accent" strokeWidth={1.5} strokeLinejoin="round" />
+              className="stroke-ink" strokeWidth={1.5} strokeLinejoin="round" />
       </svg>
-      <div className="mt-0.5 flex justify-between font-mono text-[11px] text-muted"><span>0:00</span><span>{formatTime(end)}</span></div>
+      <div className="mt-0.5 flex justify-between text-[11px] tabular-nums text-muted"><span>0:00</span><span>{formatTime(end)}</span></div>
     </div>
   );
 }
@@ -65,10 +65,10 @@ function StatTile({ info, stats, end }: { info: MetricInfo; stats: MetricStats |
       {stats ? (
         <>
           <p className="m-0 flex items-baseline gap-2">
-            <span className="font-mono text-2xl font-semibold leading-none">{formatMetric(info, stats.mean)}</span>
+            <span className="text-2xl font-semibold leading-none tracking-tight tabular-nums">{formatMetric(info, stats.mean)}</span>
             {stats.curve.length > 0 && <span className="text-xs text-muted">average</span>}
             {verdict && (
-              <span className={`ml-auto rounded-control border px-2 py-0.5 text-[11px] font-medium ${verdict.startsWith("In") ? "border-accent text-accent" : "border-line-strong text-muted"}`}>
+              <span className={`ml-auto rounded-control border px-2 py-0.5 text-[11px] font-medium ${verdict.startsWith("In") ? "border-line-strong text-ink" : "border-line text-muted"}`}>
                 {verdict}
               </span>
             )}
@@ -87,10 +87,10 @@ function StatTile({ info, stats, end }: { info: MetricInfo; stats: MetricStats |
 function TileSkeleton() {
   return (
     <div className="flex flex-col gap-3 rounded-panel border border-line bg-panel-2 p-3.5">
-      <Skeleton className="h-3.5 w-1/2 rounded-sm" />
-      <Skeleton className="h-6 w-16 rounded-sm" />
-      <Skeleton className="h-1 rounded-sm" />
-      <Skeleton className="h-3 rounded-sm" />
+      <Skeleton className="h-3.5 w-1/2 rounded-xs" />
+      <Skeleton className="h-6 w-16 rounded-xs" />
+      <Skeleton className="h-1 rounded-xs" />
+      <Skeleton className="h-3 rounded-xs" />
     </div>
   );
 }
@@ -102,7 +102,7 @@ export function SummaryPanel({ data, summary, metrics = data.metrics, state = "s
 }) {
   const settings = settingsLine(data.session);
   return (
-    <section aria-labelledby="summary-title" className="rounded-panel border border-line bg-panel p-5 shadow-[inset_0_1px_0_rgba(255,255,255,0.04)]">
+    <section aria-labelledby="summary-title" className="rounded-panel border border-line bg-panel p-5">
       <header className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h1 id="summary-title" className="m-0 text-3xl font-semibold tracking-tight">Session complete</h1>
@@ -115,8 +115,8 @@ export function SummaryPanel({ data, summary, metrics = data.metrics, state = "s
           </a>
           {data.replayUrl && (
             <LitButton lit onClick={() => { window.location.href = data.replayUrl!; }}
-                       className="h-12 rounded-control px-6 text-base font-semibold tracking-wider text-accent-ink">
-              PLAY AGAIN
+                       className="h-12 rounded-control px-6 text-base font-semibold text-accent-ink">
+              Play again
             </LitButton>
           )}
         </div>
@@ -127,7 +127,7 @@ export function SummaryPanel({ data, summary, metrics = data.metrics, state = "s
           How you played
           {state !== "analysing" && summary.playedSeconds != null && (
             <span className="ml-2 text-sm font-normal text-muted">
-              for <span className="font-mono">{formatTime(summary.playedSeconds)}</span>
+              for <span className="tabular-nums">{formatTime(summary.playedSeconds)}</span>
             </span>
           )}
         </h2>
