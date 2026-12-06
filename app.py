@@ -21,7 +21,6 @@ from services import saved_sessions  # noqa: E402
 from services import loops  # noqa: E402
 from services import session as sessions  # noqa: E402
 from services import stable_audio  # noqa: E402
-from scripts import call_response  # noqa: E402
 
 app = Flask(__name__)
 
@@ -47,13 +46,12 @@ ANALYSIS_OPTIONS = {
     "beats": ("Backing track info", "Beat tracking", "madmom"),
     "chords": ("Backing track info", "Chord estimation", "madmom"),
     "sections": ("Backing track info", "Sections", None),
-    "separation": ("Generation", "Stem separation", "demucs"),
 }
 
 
 def analysis_settings() -> dict:
     """{name: {"group", "label", "needs", "available", "on"}} for each option, for this request."""
-    available = {**harmony.available(), "sections": True, "separation": call_response.demucs_available()}
+    available = {**harmony.available(), "sections": True}
     return {name: {"group": group, "label": label, "needs": needs, "available": available[name],
                    "on": available[name] and request.cookies.get(f"analysis_{name}") != "off"}
             for name, (group, label, needs) in ANALYSIS_OPTIONS.items()}
@@ -429,7 +427,6 @@ def create_loop():
     JSON: prompt, instrument, artists, genres, key, tempo, mode (play|call), bars (1|2|4), seed, backend,
     take (optional: one id per press of START; repeating a take returns its loop instead of generating again)."""
     data = request.get_json(silent=True) or {}
-    data["separation"] = analysis_settings()["separation"]["on"]  # the site menu's switch (call mode, local model)
     take = re.sub(r"[^A-Za-z0-9_-]", "", str(data.get("take", "")))[:32]
     if not take:
         return _create_loop(data)
@@ -484,7 +481,6 @@ def create_transition():
     (1-4, default 2); backend (default: the old loop's). Returns {transition: the clip to switch to, loop: the new
     loop, same shape as /api/loops}."""
     data = request.get_json(silent=True) or {}
-    data["separation"] = analysis_settings()["separation"]["on"]  # the site menu's switch, for the new loop
     try:
         t = loops.live_transition(data, out_dir=AUDIO_DIR / "loops")
     except loops.UnknownLoop as e:

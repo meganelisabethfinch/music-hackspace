@@ -33,8 +33,7 @@ from .prompts import band, join_and, tags_for
 from .types import Loop, LoopError, Region
 
 _LOOP_ID = re.compile(r"^[0-9a-f]{12}$")
-_PARAM_FIELDS = ("artists", "genres", "key", "tempo", "instrument", "prompt", "mode", "bars", "variations", "seed",
-                 "separation")
+_PARAM_FIELDS = ("artists", "genres", "key", "tempo", "instrument", "prompt", "mode", "bars", "variations", "seed")
 MAX_TRANSITION_BARS = 4
 TRANSITION_ATTEMPTS = 3
 MAX_SILENCE_SECONDS = 0.5  # a transition quieter than SILENCE_LEVEL for this long has a pause in it
@@ -55,7 +54,7 @@ def spec_to_params(spec) -> dict:
         "prompt": spec.style.prompt, "seed": spec.seed,
     }
     if spec.call:
-        params.update(bars=spec.call.bars, variations=spec.call.variations, separation=spec.call.separate)
+        params.update(bars=spec.call.bars, variations=spec.call.variations)
     return params
 
 

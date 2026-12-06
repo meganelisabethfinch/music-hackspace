@@ -3,7 +3,7 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from services.loops import generate
+from services.loops import generate, notes
 from services.loops.generate import generate_loop, spec_from_params
 from services.loops.prompts import backing_prompt, call_prompt
 from services.loops.types import Grid, Key
@@ -40,8 +40,9 @@ def test_call_mode_loop_is_silent_where_the_player_answers(out_dir):
     spec = spec_from_params(call_params(2))
     loop = generate_loop(spec, choose=lambda pref, w: FakeBackend())
     call, _ = sf.read(loop.call_path, always_2d=True)
+    reach = round((notes.REACH + notes.LOOKBACK) * SR)  # a call may start this early, to keep the attack of its note
     for g in loop.gaps:
-        assert np.all(call[round(g.start * SR):round(g.end * SR)] == 0)
+        assert np.all(call[round(g.start * SR):round(g.end * SR) - reach] == 0)
     for c in loop.calls:
         assert np.abs(call[round(c.start * SR) + 400:round(c.end * SR) - 400]).max() > 0.1
     for path in (loop.backing_path, loop.call_path, loop.mix_path):
