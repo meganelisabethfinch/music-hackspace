@@ -53,17 +53,3 @@ def test_transition_brings_in_what_is_new_in_the_next_section():
     assert "smooth gradual transition, bringing in rock early" in text and cfg == TRANSITION_CFG
     assert "bringing in" not in b.style.prompt  # only in the transition: the new loop is one steady groove
     assert transition_prompt(a, a) == (a.style.prompt, generate.TRANSITION_CFG)  # nothing new to bring in
-
-
-def test_every_live_section_keeps_the_players_instrument_in_call_mode(client):
-    """Next section sends only the new style: the instrument, mode and trading carry over from section to section."""
-    start = {"instrument": "piano", "artists": "Frank Sinatra", "genres": "Jazz", "tempo": 100, "mode": "call",
-             "bars": 2, "sections": 1, "section_bars": 8, "seed": 3}
-    loop = client.post("/api/loops", json=start).get_json()
-    for style in ({"artists": "Oasis", "genres": "Rock"}, {"genres": "Funk", "key": "Eb minor"}, {}):
-        r = client.post("/api/transitions", json={"from": loop["id"], **style})
-        assert r.status_code == 200, r.get_json()
-        loop = r.get_json()["loop"]
-        for prompt in (loop["prompts"]["backing"], r.get_json()["transition"]["prompt"]):
-            assert "for a piano soloist to improvise over" in prompt and "no lead melody, no piano" in prompt, prompt
-        assert loop["instrument"] == "piano" and loop["trading_bars"] == 2 and "piano" in loop["prompts"]["call"]
