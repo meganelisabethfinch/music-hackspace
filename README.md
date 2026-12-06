@@ -200,7 +200,7 @@ How it is made (`services/loops/generate.py`):
 
 `STABLE_AUDIO_BACKEND=auto` (default) uses the local model if it loads, otherwise the API, with a warning.
 
-`POST /api/analyse` (multipart: `audio` file + start-page settings `root`, `mode`, `tempo`, `artists`, `genres`, `instrument`, plus an optional `hero`) → the player's style, three matches to jam with (mirror, stretch, foil) and the path of jams to their hero. Needs `pip install -r requirements-analysis.txt` and `bash scripts/setup_analysis_data.sh`; see [docs/player-analysis.md](docs/player-analysis.md). The first analysis after the server starts spends ~45 s loading models and data, so `/session` (and `/complete`) start loading them in the background; by the time the player presses Finish an analysis takes ~1.5 s.
+`POST /api/analyse` (multipart: `audio` file + start-page settings `root`, `mode`, `tempo`, `artists`, `genres`, `instrument`, plus an optional `hero`) → the player's style, three matches to jam with (mirror, stretch, foil) and the path of jams to their hero. Needs the analysis packages in `requirements.txt`, the WASABI data (`bash scripts/setup_analysis_data.sh`) and the CLAP model, fetched beforehand (`bash scripts/download_clap_model.sh`; the app never downloads it); see [docs/player-analysis.md](docs/player-analysis.md). The first analysis after the server starts spends ~45 s loading models and data, so `/session` (and `/complete`) start loading them in the background; by the time the player presses Finish an analysis takes ~1.5 s.
 
 ## Session page
 

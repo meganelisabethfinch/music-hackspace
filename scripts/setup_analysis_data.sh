@@ -18,12 +18,4 @@ fetch() {  # repo url, folder
 fetch https://github.com/gfazekas-decpbh/wsim-tools.git wsim-tools
 fetch https://github.com/gfazekas-decpbh/WasabiDataset.git WasabiDataset
 echo "WASABI data ready in $DIR"
-
-# CLAP sound model (~600 MB) into the Hugging Face cache, so the app also works with HF_HUB_OFFLINE=1
-if python -c "import huggingface_hub" 2>/dev/null; then
-  echo "caching CLAP model laion/clap-htsat-unfused"
-  HF_HUB_OFFLINE=0 python -c "from huggingface_hub import snapshot_download as s; s('laion/clap-htsat-unfused')" >/dev/null
-  echo "CLAP model cached"
-else
-  echo "skip CLAP cache: install requirements-analysis.txt first, then re-run this script"
-fi
+echo "The CLAP model is a separate step: bash scripts/download_clap_model.sh"

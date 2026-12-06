@@ -8,6 +8,19 @@ sounddevice   # audio input/output for services/metrics/demo.py
 matplotlib    # live plots in services/metrics/demo.py
 pytest        # tests/ (python -m pytest tests)
 
+# Player analysis (POST /api/analyse, the /complete page). Also needs the WASABI data in wasabi/
+# (scripts/setup_analysis_data.sh) and the CLAP model, cached beforehand: bash scripts/download_clap_model.sh
+# (the app never downloads it). numpy and transformers are left unpinned for now; wsim-tools was written for
+# numpy<2 and transformers<4.47.
+pandas
+pyarrow
+torch>=2.0
+transformers
+sentence-transformers
+librosa>=0.10
+basic-pitch>=0.4
+setuptools<81  # resampy (used by Basic Pitch) still imports pkg_resources, removed in setuptools 81
+
 # Optional: key and chord estimation of the backing track (services/harmony.py). If either fails to install,
 # remove its line; the app then runs without what it provides (no chords on /session without madmom).
 essentia      # key, used when madmom is missing

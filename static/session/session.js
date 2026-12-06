@@ -678,6 +678,7 @@ const saveButton = document.getElementById("save");
 const clock = document.getElementById("clock");
 const micScope = new MicScope(document.getElementById("mic-scope"), document.getElementById("mic-scope-hint"));
 let track = null;
+let sessionKey = null;  // the first backing's key (/api/loops picks one when the start page left it to chance)
 
 // Once the track exists, the loading overlay goes through the preparation steps in order, each with its own
 // title (the timer keeps running from the start); Play is enabled when all are done. Add later steps (e.g.
@@ -685,6 +686,7 @@ let track = null;
 loadTrack().then(async t => {
   if (!t) return;
   track = t;
+  sessionKey = t.key ?? null;
   audio.src = t.audioUrl;
   const audioReady = new Promise((resolve, reject) => {
     audio.addEventListener("canplay", resolve, { once: true });
@@ -1214,6 +1216,10 @@ finishButton.addEventListener("click", async () => {
   finishing = true;
   audio.pause();
   const next = new URL(`/complete${location.search}`, location.origin);
+  // The key the take was played in, for /complete's analysis (which otherwise assumes C major): the start page's
+  // choice in the URL, else the backing's (picked at random for "Any"), else the key found in the backing track.
+  const key = sessionKey ?? timeline.first.key?.whole;
+  if (!next.searchParams.get("key") && key) next.searchParams.set("key", key);
   try {
     if (!withoutTake) {
       loading.show("Saving your take");

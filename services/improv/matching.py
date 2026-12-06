@@ -4,7 +4,8 @@ Today the 36,839 WASABI artists stand in for a database of players near you: a n
 with the same v0.3 encoder that embeds a new artist (as wsim-tools' embed_artist.py does), but with
 per-tag weights instead of equal ones.
 
-Data lives in WASABI_DIR (default: <repo>/wasabi, git-ignored); scripts/setup_analysis_data.sh fetches it.
+Data lives in WASABI_DIR (default: <repo>/wasabi, git-ignored), wsim-tools in WSIM_DIR if it is elsewhere;
+scripts/setup_analysis_data.sh fetches them.
 """
 
 from __future__ import annotations
@@ -20,8 +21,12 @@ from pathlib import Path
 import numpy as np
 
 WASABI_DIR = Path(os.getenv("WASABI_DIR", Path(__file__).resolve().parents[2] / "wasabi")).expanduser()
-WSIM = WASABI_DIR / "wsim-tools"
-GRAPHS = WASABI_DIR / "WasabiDataset" / "similarity"
+# wsim-tools (artist embeddings, tag prompts, encoder): WSIM_DIR, else WASABI_DIR/wsim-tools.
+WSIM = Path(os.getenv("WSIM_DIR", WASABI_DIR / "wsim-tools")).expanduser()
+# The similarity graphs: WasabiDataset/similarity (as setup_analysis_data.sh clones it) or the
+# wasabi-similarity-graphs-v1.0 release (the same folders: musical-similarity, dissimilarity, ...).
+GRAPHS = next((d for d in (WASABI_DIR / "WasabiDataset" / "similarity", WASABI_DIR / "wasabi-similarity-graphs-v1.0")
+               if d.is_dir()), WASABI_DIR / "WasabiDataset" / "similarity")
 
 
 class DataMissing(RuntimeError):
@@ -110,7 +115,10 @@ def find_artist(name: str) -> int | None:
 def load_graph(path: str) -> list[dict]:
     """The nodes of a WASABI JSON-LD dump (not cached: cache what you build from it)."""
     check_data()
-    return json.load(gzip.open(GRAPHS / path))["@graph"]
+    file = GRAPHS / path
+    if not file.exists():  # the v1.0 release calls artist-tag-prompts/ artist-prompts/
+        file = GRAPHS / path.replace("artist-tag-prompts/", "artist-prompts/")
+    return json.load(gzip.open(file))["@graph"]
 
 
 def artist_links(nodes: list[dict], key: str):

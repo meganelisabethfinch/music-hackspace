@@ -100,7 +100,7 @@ NEXT_SECTION = {
 def preload_analysis() -> None:
     """Start loading the player-analysis models in the background (once), so /complete's analysis is quick. Skipped
     when the analysis dependencies are not installed."""
-    if importlib.util.find_spec("basic_pitch") is None:  # requirements-analysis.txt not installed
+    if importlib.util.find_spec("basic_pitch") is None:  # the analysis packages in requirements.txt not installed
         return
     from services import improv
 
@@ -535,7 +535,7 @@ def _float_field(name, default=None):
 
 
 def _deps_missing(e):
-    return jsonify(error=f"analysis dependencies missing ({e}); pip install -r requirements-analysis.txt"), 503
+    return jsonify(error=f"analysis dependencies missing ({e}); python -m pip install -r requirements.txt"), 503
 
 
 @app.post("/api/analyse")
